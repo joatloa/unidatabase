@@ -108,3 +108,17 @@ let rows = db.search(
   values outside SQLite's signed 64-bit range return explicit errors. Adapter-side values
   are bound separately; `ValueNode.immediate = true` is rejected before compilation.
 - DML `RETURNING` is currently rejected explicitly rather than silently discarded.
+
+
+## SQLite examples
+
+The runnable examples demonstrate Uniquery-based inserts and dynamic selects,
+plus transaction commit and rollback behavior.
+
+```bash
+cargo run --example sqlx_sqlite --features sqlx-sqlite
+cargo run --example diesel_sqlite --features diesel-sqlite
+```
+
+Both examples use an in-memory SQLite database and create their tables with
+raw DDL for setup.
