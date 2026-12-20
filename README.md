@@ -1,121 +1,226 @@
-# unidatabase
+# Unidatabase
 
-Backend-neutral database capabilities for [Uniquery](https://docs.rs/uniquery/latest/uniquery/).
+**A backend-independent database capability and execution layer for Rust.**
 
-Uniquery owns query builders, operation nodes, and SQL compilation. Unidatabase
-provides independent operation capabilities, pool acquisition, transaction
-lifecycle, dynamic rows and values, and backend integrations.
+Unidatabase provides a common interface for building database-agnostic libraries and applications. It allows database operations to be expressed independently of the underlying driver or ORM, while leaving backend-specific execution to the selected adapter.
+
+Built on [Uniquery](https://docs.rs/uniquery/latest/uniquery/), it uses Uniquery's query builders, operation nodes, and SQL compilation, and adds database capabilities, connection acquisition, transaction management, and common value and row types.
+
+The separation is simple:
+
+- **Uniquery** handles query construction and SQL compilation.
+- **Unidatabase** defines database capabilities and execution interfaces.
+- **Adapters** connect those interfaces to concrete database libraries.
+
+This allows reusable libraries to depend on common abstractions while applications choose their database backend.
+
+## Contents
+
+- [Why Unidatabase?](#why-unidatabase)
+- [Features](#features)
+- [Design](#design)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Building database-agnostic libraries](#building-database-agnostic-libraries)
+- [Backend support](#backend-support)
+- [Examples](#examples)
+
+## Why Unidatabase?
+
+Libraries that interact with databases often depend directly on a particular driver or ORM. This couples their public APIs and implementation to that choice, making them harder to reuse across different database ecosystems.
+
+Unidatabase provides an alternative: instead of requiring a single database executor, it exposes independent capabilities. A component declares only the operations it needs, and any compatible backend can provide them.
+
+For example, a repository might require searching, inserting, and deleting, without needing to know whether the application uses SQLx or Diesel.
+
+Unidatabase does not replace database libraries. It provides a shared abstraction over them.
+
+## Features
+
+- **Independent capabilities:** require only the database operations a component uses.
+- **Query integration:** use Uniquery's builders and operation nodes.
+- **Connection management:** acquire connections through `Poolable`.
+- **Transactions:** manage transaction lifecycles through `Transactionable`.
+- **Common data types:** work with database values and returned rows.
+- **Extensible adapters:** integrate different database libraries and database engines.
+- **Generic library design:** build repositories and services without depending on a specific backend.
 
 ## Design
 
-Unidatabase has no mandatory `Executor` trait. A backend operation capability
-already has access to the backend type on which it is implemented, so a common
-executor supertrait would add no useful abstraction.
+Unidatabase separates database operations from execution contexts.
 
-Operation capabilities are independent:
+### Capabilities
 
-- `Searchable`, `Insertable`, `Updatable`, `Deletable`, and `Mergeable`
-- Independent schema capabilities such as `TableCreatable` and `IndexDroppable`
-- `RawExecutable` for arbitrary SQL strings; non-SQL backends do not implement it
+Each database operation is represented by an independent trait.
 
-Execution-context traits are also independent:
+| Capability | Responsibility |
+|---|---|
+| `Searchable` | Execute search operations and return rows |
+| `Insertable` | Execute insert operations |
+| `Updatable` | Execute update operations |
+| `Deletable` | Execute delete operations |
+| `Mergeable` | Execute merge operations |
+| `RawExecutable` | Execute raw SQL statements |
 
-- `Poolable` only acquires a connection. It does not require the acquired
-  connection to implement any particular operation capability.
-- `Transactionable` manages commit/rollback and exposes a transaction context
-  that implements its own supported operation capabilities.
+Schema operations are also represented through independent capabilities.
 
-The SQLite adapters implement capabilities directly on the backend pool,
-pooled-connection, and transaction types. The exported `SqlxSqlitePool`,
-`DieselSqlitePool`, and connection names are type aliases, not Unidatabase
-newtype wrappers.
+There is no mandatory `Executor` trait. A backend implements the operations it supports, and consumers specify only the capabilities they require.
 
-## SQLite adapters
+This keeps the abstraction flexible across different database libraries and execution models.
 
-| Adapter | Backend | Status | Tests |
-|---|---|---|---|
-| SQLx | SQLite | Initial implementation | In-memory integration tests |
-| Diesel Async | SQLite | Initial implementation | In-memory integration tests |
-| SQLx | PostgreSQL / MySQL | Not implemented yet (feature flag only) | None |
-| Diesel Async | PostgreSQL / MySQL | Not implemented yet (feature flag only) | None |
+### Execution contexts
 
-## Usage
+Two independent traits cover connection and transaction management:
 
-### SQLx
+- `Poolable` provides connection acquisition.
+- `Transactionable` provides transaction lifecycle management.
 
-```rust,ignore
+The acquired connection and transaction context expose their own supported operation capabilities. They are not required to implement the same capabilities as the pool.
+
+## Installation
+
+Enable the adapter features required by your application.
+
+**SQLx**
+
+```toml
+[dependencies]
+unidatabase = { version = "0.1", features = ["sqlx-sqlite"] }
+uniquery = "0.1"
+tokio = { version = "1", features = ["full"] }
+```
+
+**Diesel Async**
+
+```toml
+[dependencies]
+unidatabase = { version = "0.1", features = ["diesel-sqlite"] }
+uniquery = "0.1"
+tokio = { version = "1", features = ["full"] }
+```
+
+Replace the versions with the appropriate published releases.
+
+The backend integrations are optional. Libraries that depend only on Unidatabase's traits and data types do not need to enable a specific adapter.
+
+## Quick start
+
+This example creates an in-memory SQLite database using SQLx, inserts a record, and retrieves it.
+
+```rust
 use unidatabase::{
-    Poolable, Transactionable,
+    DatabaseValue,
     adapters::sqlx::{SqlxSqliteError, in_memory_sqlite_pool},
     capabilities::{Insertable, RawExecutable, Searchable},
 };
-
-let mut db = in_memory_sqlite_pool().await?;
-db.execute_raw("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)").await?;
-
-let mut connection = db.acquire().await?;
-connection.search(select_node).await?;
-
-// A transaction callback uses the same operation capabilities.
-db.transaction(async |tx| {
-    tx.insert(insert_node).await?;
-    tx.search(select_node).await?;
-    Ok::<_, SqlxSqliteError>(())
-}).await?;
-```
-
-### Diesel Async
-
-```rust,ignore
-use unidatabase::{
-    Poolable, Transactionable,
-    adapters::diesel::{DieselSqliteError, in_memory_sqlite_pool},
-    capabilities::{Insertable, RawExecutable, Searchable},
+use uniquery::{
+    builder::{InsertQueryBuilder, SelectQueryBuilder},
+    node::{expression::Operator, reference::col, value::val},
 };
 
-let mut db = in_memory_sqlite_pool().await?;
-db.execute_raw("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)").await?;
+#[tokio::main]
+async fn main() -> Result<(), SqlxSqliteError> {
+    let mut db = in_memory_sqlite_pool().await?;
 
-let mut connection = db.acquire().await?;
-connection.search(select_node).await?;
+    db.execute_raw(
+        "CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            age INTEGER NOT NULL
+        )",
+    )
+    .await?;
 
-db.transaction(async |tx| {
-    tx.insert(insert_node).await?;
-    tx.search(select_node).await?;
-    Ok::<_, DieselSqliteError>(())
-}).await?;
+    let insert = InsertQueryBuilder::into("users")
+        .columns(["name", "age"])
+        .values_row([val("Ada"), val(37_i64)])
+        .into_operation_node();
+
+    db.insert(insert).await?;
+
+    let select = SelectQueryBuilder::new()
+        .select_many(["id", "name", "age"])
+        .from("users")
+        .where_compare(col("id"), Operator::Eq, val(1_i64))
+        .into_operation_node();
+
+    let rows = db.search(select).await?;
+
+    assert_eq!(
+        rows[0].get("name"),
+        Some(&DatabaseValue::String("Ada".into()))
+    );
+
+    println!("Found user: {:?}", rows[0]);
+
+    Ok(())
+}
 ```
 
-The examples in `examples/` contain complete runnable workflows.
+Query construction comes from Uniquery; execution comes from Unidatabase's capabilities.
 
-## Dynamic dispatch and transactions
+## Building database-agnostic libraries
 
-The operation capability traits use `#[async_trait]` and are designed for trait
-objects when their associated types are specified. Rust does not allow an
-arbitrary `dyn TraitA + TraitB` combination of non-auto traits, so a consuming
-library defines its own aggregate trait containing only the capabilities it
-needs.
+Unidatabase is designed to let libraries express their database requirements through generic bounds rather than concrete backend types.
 
-`Poolable` is object-safe when its `Connection` and `Error` associated types
-are specified. Since it returns a concrete associated connection type, a trait
-object must specify that type too. This keeps `Poolable` independent of
-operation capabilities, but it means a cross-backend trait object cannot expose
-`acquire()` without choosing a fixed connection type or introducing a
-consumer-defined erased connection interface. Pool-level operation capabilities
-can still be dynamically dispatched across backends.
+For example, a function that only searches does not need to know about insertion, deletion, or connection pooling:
 
-`Transactionable` can be stored as a trait-object capability when its
-associated types are specified, but its generic callback method is restricted
-to concrete implementors (`Self: Sized`). Rust cannot dynamically dispatch an
-arbitrary async callback while also allowing each consuming library to choose
-a different combination of transaction operation capabilities. Supporting
-transactions through a trait object therefore requires a separately designed
-erased transaction interface with a fixed capability surface; this crate does
-not pretend that `#[async_trait]` alone solves that constraint.
+```rust
+use unidatabase::capabilities::Searchable;
+use uniquery::{
+    builder::SelectQueryBuilder,
+    node::{expression::Operator, reference::col, value::val},
+};
 
-## Examples
+async fn find_user<DB>(
+    db: &mut DB,
+    id: i64,
+) -> Result<Option<DB::Row>, DB::Error>
+where
+    DB: Searchable,
+{
+    let query = SelectQueryBuilder::new()
+        .select_many(["id", "name", "age"])
+        .from("users")
+        .where_compare(col("id"), Operator::Eq, val(id))
+        .into_operation_node();
 
-```bash
-cargo run --example sqlx_sqlite --features sqlx-sqlite
-cargo run --example diesel_sqlite --features diesel-sqlite
+    let mut rows = db.search(query).await?;
+
+    Ok(rows.pop())
+}
 ```
+
+A component that needs more operations can declare additional bounds:
+
+```rust
+use unidatabase::capabilities::{
+    Deletable,
+    Insertable,
+    Searchable,
+};
+
+async fn manage_users<DB>(db: &mut DB)
+where
+    DB: Insertable + Searchable + Deletable,
+{
+    // Backend-independent database operations.
+}
+```
+
+The application supplies a compatible implementation, while the library remains independent of the selected database driver or ORM.
+
+## Backend support
+
+Backend integrations are enabled through Cargo features. Each adapter provides implementations for the supported database engines and execution contexts.
+
+| Database library | Database | Feature |
+|---|---|---|
+| SQLx | SQLite | `sqlx-sqlite` |
+| Diesel Async | SQLite | `diesel-sqlite` |
+
+Support for additional database engines and adapters can be added independently without changing the common capability interfaces.
+
+## License
+
+Unidatabase is distributed under the MIT license.

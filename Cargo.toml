@@ -28,7 +28,7 @@ libsqlite3-sys = { version = "0.30", optional = true, features = ["bundled"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 
 [features]
-default = ["test-sqlite"]
+default = []
 
 # Adapter umbrella features.
 sqlx = ["dep:sqlx"]
@@ -44,10 +44,7 @@ diesel-mysql = ["diesel", "diesel/mysql", "diesel-async/mysql", "diesel-dynamic-
 diesel-postgres = ["diesel", "diesel/postgres", "diesel-async/postgres", "diesel-dynamic-schema/postgres"]
 diesel-sqlite = ["diesel", "dep:libsqlite3-sys", "diesel/sqlite", "diesel-async/sqlite", "diesel-dynamic-schema/sqlite"]
 
-# Test helpers; tests are deliberately SQLite-only.
-test-sqlite = ["sqlx-sqlite", "diesel-sqlite"]
-
 [[example]]
 name = "users"
 path = "examples/users.rs"
-required-features = ["test-sqlite"]
+required-features = ["sqlx-mysql"]
