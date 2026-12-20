@@ -52,4 +52,4 @@ full = ["sqlx-all", "diesel-all"]
 [[example]]
 name = "users"
 path = "examples/users.rs"
-required-features = ["sqlx-mysql"]
+required-features = ["sqlx-sqlite"]

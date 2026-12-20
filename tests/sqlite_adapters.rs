@@ -1,3 +1,5 @@
+#![allow(unused_imports)]
+
 //! The same behavioural suite, run against every SQLite adapter.
 
 use unidatabase::{

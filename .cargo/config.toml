@@ -1,0 +1,8 @@
+[alias]
+# Tests
+test-sqlx = "test --features sqlx-sqlite"
+test-diesel = "test --features diesel-sqlite"
+test-adapters = "test --features sqlx-sqlite,diesel-sqlite"
+
+# Examples
+run-users = "run --example users --features sqlx-sqlite"
