@@ -38,11 +38,16 @@ diesel = ["dep:diesel", "dep:diesel-async", "dep:diesel-dynamic-schema"]
 sqlx-mysql = ["sqlx", "sqlx/mysql"]
 sqlx-postgres = ["sqlx", "sqlx/postgres"]
 sqlx-sqlite = ["sqlx", "sqlx/sqlite"]
+sqlx-all = ["sqlx-mysql", "sqlx-postgres", "sqlx-sqlite"]
 
 # Diesel Async backends.
 diesel-mysql = ["diesel", "diesel/mysql", "diesel-async/mysql", "diesel-dynamic-schema/mysql"]
 diesel-postgres = ["diesel", "diesel/postgres", "diesel-async/postgres", "diesel-dynamic-schema/postgres"]
 diesel-sqlite = ["diesel", "dep:libsqlite3-sys", "diesel/sqlite", "diesel-async/sqlite", "diesel-dynamic-schema/sqlite"]
+diesel-all = ["diesel-mysql", "diesel-postgres", "diesel-sqlite"]
+
+# Enable every adapter and backend.
+full = ["sqlx-all", "diesel-all"]
 
 [[example]]
 name = "users"
