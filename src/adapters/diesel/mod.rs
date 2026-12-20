@@ -1,3 +1,5 @@
+//! Diesel Async adapters.
+
 #[cfg(feature = "diesel-sqlite")]
 pub mod sqlite;
 

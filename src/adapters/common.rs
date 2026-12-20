@@ -20,7 +20,9 @@ pub(crate) trait AdapterError: From<CompileError> {
     fn unsupported(message: impl Into<String>) -> Self;
 }
 
-/// DML RETURNING is not exposed as dynamic rows yet.
+/// Fails with [`AdapterError::unsupported`] when a DML statement has a
+/// `RETURNING` clause, because DML results are not exposed as dynamic rows
+/// yet. Call it before running an insert, update or delete.
 pub(crate) fn reject_returning<E: AdapterError>(has_returning: bool) -> Result<(), E> {
     if has_returning {
         Err(E::unsupported(
@@ -33,6 +35,7 @@ pub(crate) fn reject_returning<E: AdapterError>(has_returning: bool) -> Result<(
 
 // -------------------- Compilation --------------------
 
+/// Visitor that records whether any value is marked `immediate`.
 #[derive(Default)]
 struct ImmediateValueGuard {
     found: bool,
@@ -51,6 +54,11 @@ impl OperationNodeVisitor for ImmediateValueGuard {
 
 /// Compile a node for SQLite. Values marked `immediate` (SQL literal
 /// interpolation) are rejected; everything else is parameterized.
+///
+/// The returned [`CompiledQuery`] holds the SQL text and the ordered
+/// parameters, which should be passed through [`sqlite_params`] before
+/// binding. This is the single place both adapters use to turn a Uniquery node
+/// into executable SQL, so the `immediate` check cannot be skipped.
 pub(crate) fn compile_sqlite<E: AdapterError>(
     node: impl Into<OperationNode>,
 ) -> Result<CompiledQuery, E> {
@@ -81,6 +89,11 @@ pub(crate) enum SqliteParam {
     Bytes(Vec<u8>),
 }
 
+/// Validates compiled parameters for SQLite and converts them to
+/// [`SqliteParam`]s.
+///
+/// Fails with an `unsupported` error for `i128` values outside the signed
+/// 64-bit range and for array parameters, which SQLite cannot bind.
 pub(crate) fn sqlite_params<E: AdapterError>(
     values: impl IntoIterator<Item = SqlValue>,
 ) -> Result<Vec<SqliteParam>, E> {
@@ -107,8 +120,12 @@ pub(crate) fn sqlite_params<E: AdapterError>(
 
 // -------------------- Runner & capability macro --------------------
 
+/// Result of running a non-query statement, before conversion into a public
+/// result type.
 pub(crate) struct ExecOutcome {
+    /// Rows changed by the statement.
     pub rows_affected: u64,
+    /// `last_insert_rowid()`, only populated when requested and rows changed.
     pub last_insert_id: Option<i64>,
 }
 
@@ -117,8 +134,11 @@ pub(crate) struct ExecOutcome {
 pub(crate) trait SqliteRunner {
     type Error: AdapterError + std::error::Error + Send + Sync + 'static;
 
+    /// Runs a `SELECT` and decodes every row.
     async fn run_search(&mut self, node: SelectQueryNode) -> Result<Vec<DynamicRow>, Self::Error>;
 
+    /// Runs a statement that returns no rows.
+    ///
     /// `want_insert_id` asks for `last_insert_rowid()` (only meaningful for INSERT).
     async fn run_execute(
         &mut self,
@@ -282,6 +302,8 @@ macro_rules! impl_sqlite_capabilities {
     };
 }
 
+/// Implements one schema capability trait by compiling the node and running
+/// it through [`SqliteRunner::run_execute`], discarding the outcome.
 macro_rules! impl_sqlite_schema_capability {
     (
         [$($impl:tt)*] $ty:ty, $error:ty,

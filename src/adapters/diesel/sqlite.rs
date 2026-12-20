@@ -1,3 +1,34 @@
+//! SQLite adapter built on Diesel Async.
+//!
+//! Diesel Async drives SQLite through a wrapper that runs the synchronous
+//! driver on a blocking thread. This module implements the Unidatabase traits
+//! on the pool, the pooled connection and the raw connection, so any of them
+//! can be passed to code that is generic over capabilities.
+//!
+//! # Examples
+//!
+//! Create an in-memory database, run setup SQL and use a transaction:
+//!
+//! ```no_run
+//! use unidatabase::{Transactionable, capabilities::RawExecutable};
+//! use unidatabase::adapters::diesel::{DieselSqliteError, in_memory_sqlite_pool};
+//!
+//! # async fn demo() -> Result<(), DieselSqliteError> {
+//! let mut pool = in_memory_sqlite_pool().await?;
+//! pool.execute_raw("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)").await?;
+//!
+//! pool.transaction(|tx| {
+//!     Box::pin(async move {
+//!         tx.execute_raw("INSERT INTO notes (body) VALUES ('a')").await?;
+//!         tx.execute_raw("INSERT INTO notes (body) VALUES ('b')").await?;
+//!         Ok::<_, DieselSqliteError>(())
+//!     })
+//! })
+//! .await?;
+//! # Ok(())
+//! # }
+//! ```
+
 use async_trait::async_trait;
 use diesel::{
     deserialize::{self, FromSql},
@@ -29,19 +60,41 @@ use crate::{
 
 // -------------------- Errors --------------------
 
+/// Errors returned by the Diesel SQLite adapter.
+///
+/// Use [`kind`](Self::kind) to get a backend-neutral [`ErrorKind`].
 #[derive(Debug, thiserror::Error)]
 pub enum DieselSqliteError {
+    /// The pool could not be built or a connection could not be acquired.
     #[error("Diesel pool error: {0}")]
     Pool(String),
+    /// An error from Diesel while running or decoding a query.
     #[error("Diesel query error: {0}")]
     Query(#[from] diesel::result::Error),
+    /// Uniquery could not compile the operation node into SQL.
     #[error("Uniquery compilation error: {0}")]
     Compile(#[from] uniquery::compiler::CompileError),
+    /// A value, parameter or statement shape SQLite or this adapter does not
+    /// support (for example `RETURNING`, arrays or out-of-range integers).
     #[error("unsupported SQLite parameter: {0}")]
     UnsupportedValue(String),
 }
 
 impl DieselSqliteError {
+    /// Maps this error onto a backend-neutral [`ErrorKind`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use unidatabase::ErrorKind;
+    /// use unidatabase::adapters::diesel::DieselSqliteError;
+    ///
+    /// assert_eq!(DieselSqliteError::Pool("closed".into()).kind(), ErrorKind::Connection);
+    /// assert_eq!(
+    ///     DieselSqliteError::UnsupportedValue("arrays".into()).kind(),
+    ///     ErrorKind::Unsupported,
+    /// );
+    /// ```
     pub fn kind(&self) -> ErrorKind {
         match self {
             Self::Pool(_) => ErrorKind::Connection,
@@ -65,12 +118,32 @@ impl AdapterError for DieselSqliteError {
 /// Diesel Async's SQLite wrapper runs synchronous SQLite work on a blocking
 /// thread. This is the backend's native connection type for this adapter.
 pub type DieselSqliteRawConnection = SyncConnectionWrapper<SqliteConnection>;
+/// The pool of [`DieselSqliteRawConnection`]s (a `deadpool` pool).
 pub type DieselSqlitePool = DieselPool<DieselSqliteRawConnection>;
+/// A connection checked out of a [`DieselSqlitePool`]; returned to the pool
+/// when dropped.
 pub type DieselSqliteConnection = DieselObject<DieselSqliteRawConnection>;
 
 type RawDynamicRow = DieselDynamicRow<NamedField<Option<DatabaseValue>>>;
 
-/// Builds a Diesel Async SQLite pool.
+/// Builds a Diesel Async SQLite pool for `url`, holding at most
+/// `max_connections` connections.
+///
+/// Connections are opened lazily, so a bad `url` surfaces when the first
+/// connection is acquired rather than here.
+///
+/// # Examples
+///
+/// ```no_run
+/// use unidatabase::Poolable;
+/// use unidatabase::adapters::diesel::{DieselSqliteError, connect_sqlite_pool};
+///
+/// # async fn demo() -> Result<(), DieselSqliteError> {
+/// let pool = connect_sqlite_pool("app.db", 5).await?;
+/// let _connection = pool.acquire().await?;
+/// # Ok(())
+/// # }
+/// ```
 pub async fn connect_sqlite_pool(
     url: &str,
     max_connections: usize,
@@ -83,6 +156,19 @@ pub async fn connect_sqlite_pool(
 }
 
 /// Creates a single-connection in-memory SQLite pool.
+///
+/// # Examples
+///
+/// ```no_run
+/// use unidatabase::capabilities::RawExecutable;
+/// use unidatabase::adapters::diesel::{DieselSqliteError, in_memory_sqlite_pool};
+///
+/// # async fn demo() -> Result<(), DieselSqliteError> {
+/// let mut pool = in_memory_sqlite_pool().await?;
+/// pool.execute_raw("CREATE TABLE t (id INTEGER)").await?;
+/// # Ok(())
+/// # }
+/// ```
 pub async fn in_memory_sqlite_pool() -> Result<DieselSqlitePool, DieselSqliteError> {
     connect_sqlite_pool(":memory:", 1).await
 }
@@ -155,6 +241,7 @@ macro_rules! bind_params {
     }};
 }
 
+/// Converts a Diesel dynamic row into a [`DynamicRow`].
 fn map_row(row: RawDynamicRow) -> DynamicRow {
     let mut columns = Vec::with_capacity(row.len());
     let mut values = Vec::with_capacity(row.len());

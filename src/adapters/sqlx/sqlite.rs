@@ -1,3 +1,33 @@
+//! SQLite adapter built on SQLx.
+//!
+//! The pool, pooled connection and transaction types are SQLx's own; this
+//! module implements the Unidatabase traits directly on them, so any of the
+//! three can be passed to code that is generic over capabilities.
+//!
+//! # Examples
+//!
+//! Create an in-memory database, run setup SQL and use a transaction:
+//!
+//! ```no_run
+//! use unidatabase::{Transactionable, capabilities::RawExecutable};
+//! use unidatabase::adapters::sqlx::{SqlxSqliteError, in_memory_sqlite_pool};
+//!
+//! # async fn demo() -> Result<(), SqlxSqliteError> {
+//! let mut pool = in_memory_sqlite_pool().await?;
+//! pool.execute_raw("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)").await?;
+//!
+//! pool.transaction(|tx| {
+//!     Box::pin(async move {
+//!         tx.execute_raw("INSERT INTO notes (body) VALUES ('a')").await?;
+//!         tx.execute_raw("INSERT INTO notes (body) VALUES ('b')").await?;
+//!         Ok::<_, SqlxSqliteError>(())
+//!     })
+//! })
+//! .await?;
+//! # Ok(())
+//! # }
+//! ```
+
 use async_trait::async_trait;
 use sqlx::{
     Column, Row, Transaction, TypeInfo, ValueRef,
@@ -19,17 +49,38 @@ use crate::{
 
 // -------------------- Errors --------------------
 
+/// Errors returned by the SQLx SQLite adapter.
+///
+/// Use [`kind`](Self::kind) to get a backend-neutral [`ErrorKind`].
 #[derive(Debug, thiserror::Error)]
 pub enum SqlxSqliteError {
+    /// An error from SQLx itself (connection, execution or decoding).
     #[error("SQLx error: {0}")]
     Sqlx(#[from] sqlx::Error),
+    /// Uniquery could not compile the operation node into SQL.
     #[error("Uniquery compilation error: {0}")]
     Compile(#[from] uniquery::compiler::CompileError),
+    /// A value, parameter or statement shape SQLite or this adapter does not
+    /// support (for example `RETURNING`, arrays or out-of-range integers).
     #[error("unsupported SQLite parameter: {0}")]
     UnsupportedValue(String),
 }
 
 impl SqlxSqliteError {
+    /// Maps this error onto a backend-neutral [`ErrorKind`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use unidatabase::ErrorKind;
+    /// use unidatabase::adapters::sqlx::SqlxSqliteError;
+    ///
+    /// let error = SqlxSqliteError::Sqlx(sqlx::Error::PoolTimedOut);
+    /// assert_eq!(error.kind(), ErrorKind::Connection);
+    ///
+    /// let error = SqlxSqliteError::UnsupportedValue("arrays".into());
+    /// assert_eq!(error.kind(), ErrorKind::Unsupported);
+    /// ```
     pub fn kind(&self) -> ErrorKind {
         match self {
             Self::Sqlx(error) => match error {
@@ -68,7 +119,23 @@ pub type SqlxSqliteConnection = PoolConnection<Sqlite>;
 /// The backend's native transaction type.
 pub type SqlxSqliteTransaction<'a> = Transaction<'a, Sqlite>;
 
-/// Creates a SQLx SQLite pool.
+/// Creates a SQLx SQLite pool for `url`, holding at most `max_connections`
+/// connections.
+///
+/// # Examples
+///
+/// Open (creating if needed) a file database, then borrow a connection:
+///
+/// ```no_run
+/// use unidatabase::Poolable;
+/// use unidatabase::adapters::sqlx::{SqlxSqliteError, connect_sqlite_pool};
+///
+/// # async fn demo() -> Result<(), SqlxSqliteError> {
+/// let pool = connect_sqlite_pool("sqlite://app.db?mode=rwc", 5).await?;
+/// let _connection = pool.acquire().await?;
+/// # Ok(())
+/// # }
+/// ```
 pub async fn connect_sqlite_pool(
     url: &str,
     max_connections: u32,
@@ -81,6 +148,26 @@ pub async fn connect_sqlite_pool(
 
 /// Creates a single-connection in-memory database. Keeping the connection
 /// alive prevents SQLite from discarding the in-memory database.
+///
+/// Because there is exactly one connection, the data is visible to every
+/// user of the pool, but a transaction holds the only connection until it
+/// finishes. Do not acquire a second connection while one is checked out.
+///
+/// # Examples
+///
+/// ```no_run
+/// use unidatabase::capabilities::RawExecutable;
+/// use unidatabase::adapters::sqlx::{SqlxSqliteError, in_memory_sqlite_pool};
+///
+/// # async fn demo() -> Result<(), SqlxSqliteError> {
+/// let mut pool = in_memory_sqlite_pool().await?;
+/// pool.execute_raw("CREATE TABLE t (id INTEGER)").await?;
+/// // The table is still there on the next call.
+/// let inserted = pool.execute_raw("INSERT INTO t VALUES (1)").await?;
+/// assert_eq!(inserted, 1);
+/// # Ok(())
+/// # }
+/// ```
 pub async fn in_memory_sqlite_pool() -> Result<SqlxSqlitePool, SqlxSqliteError> {
     Ok(SqlitePoolOptions::new()
         .max_connections(1)
@@ -138,6 +225,7 @@ impl RawExecutable for Transaction<'_, Sqlite> {
 
 // -------------------- Row Mapping --------------------
 
+/// Converts a SQLx row into a [`DynamicRow`], decoding by SQLite storage type.
 fn map_row(row: SqliteRow) -> Result<DynamicRow, SqlxSqliteError> {
     let mut columns = Vec::with_capacity(row.len());
     let mut values = Vec::with_capacity(row.len());
