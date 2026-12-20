@@ -1,7 +1,6 @@
 use std::fmt;
 
-/// Error categories shared by adapters. Adapters retain their native error as
-/// the source where possible, rather than flattening it into a string.
+/// Error categories shared by adapters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
     Connection,
@@ -12,6 +11,8 @@ pub enum ErrorKind {
     Unsupported,
 }
 
+/// Optional backend-neutral error wrapper for applications that want to
+/// normalize errors from multiple database adapters.
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub struct Error {

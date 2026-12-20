@@ -1,0 +1,314 @@
+//! Helpers shared by the SQLite adapters (SQLx and Diesel).
+
+use async_trait::async_trait;
+use uniquery::{
+    compiler::{CompileError, CompiledQuery, SqlCompiler, SqliteDialect},
+    node::{
+        OperationNode,
+        query::SelectQueryNode,
+        value::{SqlValue, ValueNode},
+        visitor::{OperationNodeVisitor, VisitControl, walk_node_at},
+    },
+};
+
+use crate::DynamicRow;
+
+// -------------------- Error plumbing --------------------
+
+/// Implemented by adapter error types so shared code can build them.
+pub(crate) trait AdapterError: From<CompileError> {
+    fn unsupported(message: impl Into<String>) -> Self;
+}
+
+/// DML RETURNING is not exposed as dynamic rows yet.
+pub(crate) fn reject_returning<E: AdapterError>(has_returning: bool) -> Result<(), E> {
+    if has_returning {
+        Err(E::unsupported(
+            "DML RETURNING is not yet exposed as dynamic result rows",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+// -------------------- Compilation --------------------
+
+#[derive(Default)]
+struct ImmediateValueGuard {
+    found: bool,
+}
+
+impl OperationNodeVisitor for ImmediateValueGuard {
+    fn visit_value(&mut self, node: &ValueNode) -> VisitControl {
+        if node.immediate == Some(true) {
+            self.found = true;
+            VisitControl::Break
+        } else {
+            VisitControl::Continue
+        }
+    }
+}
+
+/// Compile a node for SQLite. Values marked `immediate` (SQL literal
+/// interpolation) are rejected; everything else is parameterized.
+pub(crate) fn compile_sqlite<E: AdapterError>(
+    node: impl Into<OperationNode>,
+) -> Result<CompiledQuery, E> {
+    let operation = node.into();
+    let mut guard = ImmediateValueGuard::default();
+    let _ = walk_node_at(&mut guard, &operation);
+
+    if guard.found {
+        return Err(E::unsupported(
+            "Uniquery ValueNode.immediate=true is not supported; use bound values",
+        ));
+    }
+
+    let mut dialect = SqliteDialect::default();
+    Ok(dialect.compile_query(&operation)?)
+}
+
+// -------------------- Parameters --------------------
+
+/// A parameter after SQLite-specific validation. Adapters only map these to
+/// their driver's bind call.
+pub(crate) enum SqliteParam {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    String(String),
+    Bytes(Vec<u8>),
+}
+
+pub(crate) fn sqlite_params<E: AdapterError>(
+    values: impl IntoIterator<Item = SqlValue>,
+) -> Result<Vec<SqliteParam>, E> {
+    values
+        .into_iter()
+        .map(|value| {
+            Ok(match value {
+                SqlValue::Null => SqliteParam::Null,
+                SqlValue::Bool(v) => SqliteParam::Bool(v),
+                SqlValue::Int(v) => SqliteParam::Int(v),
+                SqlValue::Float(v) => SqliteParam::Float(v),
+                SqlValue::BigInt(v) => SqliteParam::Int(i64::try_from(v).map_err(|_| {
+                    E::unsupported("i128 values outside SQLite's signed 64-bit integer range")
+                })?),
+                SqlValue::String(v) => SqliteParam::String(v),
+                SqlValue::Bytes(v) => SqliteParam::Bytes(v),
+                SqlValue::Array(_) => {
+                    return Err(E::unsupported("SQLite array parameters are not supported"));
+                }
+            })
+        })
+        .collect()
+}
+
+// -------------------- Runner & capability macro --------------------
+
+pub(crate) struct ExecOutcome {
+    pub rows_affected: u64,
+    pub last_insert_id: Option<i64>,
+}
+
+/// Internal abstraction used to share SQLite capability implementations.
+#[async_trait]
+pub(crate) trait SqliteRunner {
+    type Error: AdapterError + std::error::Error + Send + Sync + 'static;
+
+    async fn run_search(&mut self, node: SelectQueryNode) -> Result<Vec<DynamicRow>, Self::Error>;
+
+    /// `want_insert_id` asks for `last_insert_rowid()` (only meaningful for INSERT).
+    async fn run_execute(
+        &mut self,
+        node: OperationNode,
+        want_insert_id: bool,
+    ) -> Result<ExecOutcome, Self::Error>;
+}
+
+/// Implements every supported query and schema capability for a type
+/// implementing `SqliteRunner`.
+///
+/// The public error type is passed explicitly so the private `SqliteRunner`
+/// trait does not leak into public capability interfaces.
+macro_rules! impl_sqlite_capabilities {
+    (@transaction $ty:ident<$backend:ty>, $error:ty) => {
+        impl_sqlite_capabilities!(@impl [impl<'a>] $ty<'a, $backend>, $error);
+    };
+
+    ($ty:ty, $error:ty) => {
+        impl_sqlite_capabilities!(@impl [impl] $ty, $error);
+    };
+
+    (@impl [$($impl:tt)*] $ty:ty, $error:ty) => {
+        #[::async_trait::async_trait]
+        $($impl)* $crate::capabilities::Searchable for $ty {
+            type Error = $error;
+            type Row = $crate::DynamicRow;
+
+            async fn search(
+                &mut self,
+                node: ::uniquery::node::query::SelectQueryNode,
+            ) -> Result<Vec<Self::Row>, Self::Error> {
+                $crate::adapters::common::SqliteRunner::run_search(self, node).await
+            }
+        }
+
+        #[::async_trait::async_trait]
+        $($impl)* $crate::capabilities::Insertable for $ty {
+            type Error = $error;
+
+            async fn insert(
+                &mut self,
+                node: ::uniquery::node::query::InsertQueryNode,
+            ) -> Result<$crate::InsertResult, Self::Error> {
+                $crate::adapters::common::reject_returning::<Self::Error>(
+                    node.returning.is_some(),
+                )?;
+
+                let out = $crate::adapters::common::SqliteRunner::run_execute(
+                    self,
+                    node.into(),
+                    true,
+                )
+                .await?;
+
+                Ok($crate::InsertResult {
+                    rows_affected: out.rows_affected,
+                    last_insert_id: out.last_insert_id,
+                })
+            }
+        }
+
+        #[::async_trait::async_trait]
+        $($impl)* $crate::capabilities::Updatable for $ty {
+            type Error = $error;
+
+            async fn update(
+                &mut self,
+                node: ::uniquery::node::query::UpdateQueryNode,
+            ) -> Result<$crate::UpdateResult, Self::Error> {
+                $crate::adapters::common::reject_returning::<Self::Error>(
+                    node.returning.is_some(),
+                )?;
+
+                let out = $crate::adapters::common::SqliteRunner::run_execute(
+                    self,
+                    node.into(),
+                    false,
+                )
+                .await?;
+
+                Ok($crate::UpdateResult {
+                    rows_affected: out.rows_affected,
+                })
+            }
+        }
+
+        #[::async_trait::async_trait]
+        $($impl)* $crate::capabilities::Deletable for $ty {
+            type Error = $error;
+
+            async fn delete(
+                &mut self,
+                node: ::uniquery::node::query::DeleteQueryNode,
+            ) -> Result<$crate::DeleteResult, Self::Error> {
+                $crate::adapters::common::reject_returning::<Self::Error>(
+                    node.returning.is_some(),
+                )?;
+
+                let out = $crate::adapters::common::SqliteRunner::run_execute(
+                    self,
+                    node.into(),
+                    false,
+                )
+                .await?;
+
+                Ok($crate::DeleteResult {
+                    rows_affected: out.rows_affected,
+                })
+            }
+        }
+
+        $crate::adapters::common::impl_sqlite_schema_capability!(
+            [$($impl)*] $ty, $error,
+            TableCreatable,
+            create_table,
+            CreateTableNode
+        );
+
+        $crate::adapters::common::impl_sqlite_schema_capability!(
+            [$($impl)*] $ty, $error,
+            TableDroppable,
+            drop_table,
+            DropTableNode
+        );
+
+        $crate::adapters::common::impl_sqlite_schema_capability!(
+            [$($impl)*] $ty, $error,
+            TableAlterable,
+            alter_table,
+            AlterTableNode
+        );
+
+        $crate::adapters::common::impl_sqlite_schema_capability!(
+            [$($impl)*] $ty, $error,
+            IndexCreatable,
+            create_index,
+            CreateIndexNode
+        );
+
+        $crate::adapters::common::impl_sqlite_schema_capability!(
+            [$($impl)*] $ty, $error,
+            IndexDroppable,
+            drop_index,
+            DropIndexNode
+        );
+
+        $crate::adapters::common::impl_sqlite_schema_capability!(
+            [$($impl)*] $ty, $error,
+            ViewCreatable,
+            create_view,
+            CreateViewNode
+        );
+
+        $crate::adapters::common::impl_sqlite_schema_capability!(
+            [$($impl)*] $ty, $error,
+            ViewDroppable,
+            drop_view,
+            DropViewNode
+        );
+    };
+}
+
+macro_rules! impl_sqlite_schema_capability {
+    (
+        [$($impl:tt)*] $ty:ty, $error:ty,
+        $trait:ident,
+        $method:ident,
+        $node:ident
+    ) => {
+        #[::async_trait::async_trait]
+        $($impl)* $crate::capabilities::$trait for $ty {
+            type Error = $error;
+
+            async fn $method(
+                &mut self,
+                node: ::uniquery::node::schema::$node,
+            ) -> Result<(), Self::Error> {
+                $crate::adapters::common::SqliteRunner::run_execute(
+                    self,
+                    node.into(),
+                    false,
+                )
+                .await?;
+
+                Ok(())
+            }
+        }
+    };
+}
+
+pub(crate) use impl_sqlite_capabilities;
+pub(crate) use impl_sqlite_schema_capability;

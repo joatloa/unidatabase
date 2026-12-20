@@ -1,3 +1,6 @@
+#[cfg(any(feature = "sqlx-sqlite", feature = "diesel-sqlite"))]
+pub(crate) mod common;
+
 #[cfg(any(
     feature = "sqlx-sqlite",
     feature = "sqlx-postgres",

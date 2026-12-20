@@ -1,23 +1,18 @@
 //! Backend-neutral database capabilities for Uniquery.
 //!
 //! Uniquery owns query construction and SQL compilation. Unidatabase owns
-//! execution, connection management, transactions, rows, and values.
-
-pub mod capabilities;
-mod compiler;
-pub mod database;
-pub mod error;
-pub mod executor;
-pub mod result;
-pub mod row;
-pub mod transaction;
-pub mod value;
+//! operation capabilities, pool acquisition, transaction lifecycle, dynamic
+//! rows and values, and backend adapters.
 
 pub mod adapters;
+pub mod capabilities;
+pub mod contexts;
+pub mod data;
+pub mod error;
 
+pub use contexts::{Poolable, Transactionable};
+pub use data::{
+    ColumnInfo, DatabaseRow, DatabaseValue, DeleteResult, DynamicRow, InsertResult, MergeResult,
+    UpdateResult,
+};
 pub use error::{Error, ErrorKind};
-pub use executor::Executor;
-pub use result::{DeleteResult, InsertResult, MergeResult, UpdateResult};
-pub use row::{ColumnInfo, DatabaseRow, DynamicRow};
-pub use transaction::Transactional;
-pub use value::DatabaseValue;

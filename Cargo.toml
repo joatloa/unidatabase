@@ -1,3 +1,7 @@
+[workspace]
+members = ["."]
+resolver = "3"
+
 [package]
 name = "unidatabase"
 version = "0.1.0"
@@ -44,11 +48,6 @@ diesel-sqlite = ["diesel", "dep:libsqlite3-sys", "diesel/sqlite", "diesel-async/
 test-sqlite = ["sqlx-sqlite", "diesel-sqlite"]
 
 [[example]]
-name = "sqlx_sqlite"
-path = "examples/sqlx_sqlite.rs"
-required-features = ["sqlx-sqlite"]
-
-[[example]]
-name = "diesel_sqlite"
-path = "examples/diesel_sqlite.rs"
-required-features = ["diesel-sqlite"]
+name = "users"
+path = "examples/users.rs"
+required-features = ["test-sqlite"]
