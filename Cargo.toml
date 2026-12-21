@@ -3,12 +3,15 @@ name = "unidatabase"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Backend execution capabilities for Uniquery"
+description = "Backend-independent database execution capabilities for Uniquery"
 readme = "README.md"
 repository = "https://github.com/joatloa/unidatabase"
 documentation = "https://docs.rs/unidatabase"
-keywords = ["database", "sql", "async"]
+keywords = ["database", "sql", "async", "sqlx", "diesel"]
 categories = ["database", "database-implementations", "asynchronous"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [dependencies]
 uniquery = "0.1.0"
@@ -29,9 +32,9 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 criterion = { version = "0.5.1", features = ["async_tokio"] }
 
 [features]
-default = ["full"]
+default = []
 
-# Adapter features
+# Adapters
 sqlx = ["dep:sqlx"]
 diesel = ["dep:diesel", "dep:diesel-async", "dep:diesel-dynamic-schema"]
 
@@ -47,7 +50,7 @@ diesel-postgres = ["diesel", "diesel/postgres", "diesel-async/postgres", "diesel
 diesel-sqlite = ["diesel", "dep:libsqlite3-sys", "diesel/sqlite", "diesel-async/sqlite", "diesel-dynamic-schema/sqlite"]
 diesel-all = ["diesel-mysql", "diesel-postgres", "diesel-sqlite"]
 
-# Everything
+# All adapters and backends
 full = ["sqlx-all", "diesel-all"]
 
 [[example]]
