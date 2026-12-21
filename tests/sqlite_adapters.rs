@@ -26,12 +26,12 @@ mod support {
 }
 
 macro_rules! sqlite_adapter_tests {
-    ($module:ident, $feature:literal, $pool:ty, $error:ty, $make_pool:ident) => {
+    ($module:ident, $feature:literal, $pool:ty, $error:ty, $make_pool:ident, $adapter:expr) => {
         #[cfg(feature = $feature)]
         mod $module {
             use super::support::$make_pool;
             use unidatabase::{
-                DatabaseValue, ErrorKind, Transactionable,
+                Adapter, Backend, DatabaseValue, Dialect, ErrorKind, Poolable, Transactionable,
                 capabilities::{Insertable, RawExecutable, Searchable},
             };
             use uniquery::{
@@ -41,6 +41,35 @@ macro_rules! sqlite_adapter_tests {
 
             type Pool = $pool;
             type Error = $error;
+
+            #[tokio::test]
+            async fn backend_identity_is_exposed_by_pool_connection_and_transaction() {
+                assert_eq!(<Pool as Backend>::ADAPTER, $adapter);
+                assert_eq!(<Pool as Backend>::DIALECT, Dialect::Sqlite);
+
+                let pool: Pool = $make_pool().await;
+                let connection = pool.acquire().await.unwrap();
+                assert_eq!(
+                    <<Pool as Poolable>::Connection as Backend>::ADAPTER,
+                    $adapter
+                );
+                assert_eq!(
+                    <<Pool as Poolable>::Connection as Backend>::DIALECT,
+                    Dialect::Sqlite
+                );
+
+                fn assert_backend<T: Backend>() {}
+                assert_backend::<<Pool as Transactionable>::Transaction>();
+                assert_eq!(
+                    <<Pool as Transactionable>::Transaction as Backend>::ADAPTER,
+                    $adapter
+                );
+                assert_eq!(
+                    <<Pool as Transactionable>::Transaction as Backend>::DIALECT,
+                    Dialect::Sqlite
+                );
+                drop(connection);
+            }
 
             async fn events_pool() -> Pool {
                 let mut pool: Pool = $make_pool().await;
@@ -187,7 +216,8 @@ sqlite_adapter_tests!(
     "sqlx-sqlite",
     unidatabase::adapters::sqlx::SqlxSqlitePool,
     unidatabase::adapters::sqlx::SqlxSqliteError,
-    sqlx_memory_pool
+    sqlx_memory_pool,
+    Adapter::Sqlx
 );
 
 sqlite_adapter_tests!(
@@ -195,5 +225,6 @@ sqlite_adapter_tests!(
     "diesel-sqlite",
     unidatabase::adapters::diesel::DieselSqlitePool,
     unidatabase::adapters::diesel::DieselSqliteError,
-    diesel_memory_pool
+    diesel_memory_pool,
+    Adapter::Diesel
 );

@@ -34,6 +34,22 @@
 //! }
 //! ```
 //!
+//! # Backend identity
+//!
+//! Capabilities intentionally do not identify a driver or dialect. When a
+//! library needs that information, it can add a [`Backend`] bound:
+//!
+//! ```
+//! use unidatabase::Backend;
+//!
+//! fn inspect<DB: Backend>() -> (unidatabase::Adapter, unidatabase::Dialect) {
+//!     (DB::ADAPTER, DB::DIALECT)
+//! }
+//! ```
+//!
+//! Bundled pools, acquired connections and transaction contexts report the same
+//! identity.
+//!
 //! # Features
 //!
 //! Adapters are enabled independently through Cargo features for SQLx and
@@ -42,11 +58,13 @@
 #![deny(missing_docs)]
 
 pub mod adapters;
+pub mod backend;
 pub mod capabilities;
 pub mod contexts;
 pub mod data;
 pub mod error;
 
+pub use backend::{Adapter, Backend, Dialect};
 pub use contexts::{Poolable, Transactionable};
 pub use data::{
     ColumnInfo, DatabaseRow, DatabaseValue, DeleteResult, DynamicRow, InsertResult, MergeResult,

@@ -17,7 +17,7 @@ use super::common::{
     DieselBackend, DieselError, DieselValueDecode, execute_generic, execute_raw_generic,
     search_generic,
 };
-use crate::{DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
+use crate::{Backend, DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
 
 /// Errors returned by the Diesel PostgreSQL adapter.
 ///
@@ -33,6 +33,12 @@ pub type DieselPostgresPool = DieselPool<DieselPostgresRawConnection>;
 /// A connection checked out of a [`DieselPostgresPool`]; returned to the pool
 /// when dropped.
 pub type DieselPostgresConnection = DieselObject<DieselPostgresRawConnection>;
+
+
+impl Backend for DieselPostgresRawConnection {
+    const ADAPTER: crate::Adapter = crate::Adapter::Diesel;
+    const DIALECT: crate::Dialect = crate::Dialect::Postgres;
+}
 
 // -------------------- Backend capability registration --------------------
 
@@ -72,7 +78,8 @@ impl ToSql<PgUnknown, Pg> for PgNull {
 
 #[async_trait]
 impl DieselBackend for DieselPostgresRawConnection {
-    type Dialect = PostgresDialect;
+    type Compiler = PostgresDialect;
+    const DIALECT: crate::Dialect = crate::Dialect::Postgres;
     const LAST_INSERT_ID_SQL: Option<&'static str> = None;
 
     async fn search_query(

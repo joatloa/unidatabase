@@ -84,7 +84,8 @@ impl_postgres_capabilities!([impl<'a>] ::sqlx::Transaction<'a, ::sqlx::Postgres>
 
 #[async_trait]
 impl SqlxBackend for Postgres {
-    type Dialect = PostgresDialect;
+    type Compiler = PostgresDialect;
+    const DIALECT: crate::Dialect = crate::Dialect::Postgres;
     type Null = PgNull;
 
     fn null() -> Self::Null {

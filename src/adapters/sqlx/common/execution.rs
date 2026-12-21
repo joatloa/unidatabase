@@ -2,13 +2,12 @@
 
 use async_trait::async_trait;
 use sqlx::{Database, Encode, Executor, IntoArguments, Type};
-use uniquery::{
-    compiler::SqlCompiler,
-    node::{OperationNode, query::SelectQueryNode},
-};
+use uniquery::node::{OperationNode, query::SelectQueryNode};
+
+use uniquery::compiler::SqlCompiler;
 
 use crate::{
-    DynamicRow,
+    Dialect, DynamicRow,
     adapters::common::{DatabaseParam, ExecOutcome, compile_dialect, database_params},
 };
 
@@ -22,7 +21,8 @@ use super::error::SqlxError;
 #[async_trait]
 pub(crate) trait SqlxBackend: Database + Sync {
     /// Uniquery dialect used to compile operations for this backend.
-    type Dialect: SqlCompiler + Default;
+    type Compiler: SqlCompiler + Default;
+    const DIALECT: Dialect;
     /// Driver value bound for SQL `NULL` parameters.
     type Null: Send + 'static;
 
@@ -78,7 +78,7 @@ where
     Vec<u8>: Type<DB>,
     for<'q> Vec<u8>: Encode<'q, DB>,
 {
-    let compiled = compile_dialect::<DB::Dialect, SqlxError>(node)?;
+    let compiled = compile_dialect::<DB::Compiler, SqlxError>(node)?;
     let params = database_params::<SqlxError>(compiled.parameters)?;
     let mut query = sqlx::query::<DB>(&compiled.sql);
     for param in params {
@@ -119,7 +119,7 @@ where
     Vec<u8>: Type<DB>,
     for<'q> Vec<u8>: Encode<'q, DB>,
 {
-    let compiled = compile_dialect::<DB::Dialect, SqlxError>(node)?;
+    let compiled = compile_dialect::<DB::Compiler, SqlxError>(node)?;
     let params = database_params::<SqlxError>(compiled.parameters)?;
     let mut query = sqlx::query::<DB>(&compiled.sql);
     for param in params {

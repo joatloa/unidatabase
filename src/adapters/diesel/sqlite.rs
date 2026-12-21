@@ -16,7 +16,7 @@ use super::common::{
     DieselBackend, DieselError, DieselValueDecode, execute_generic, execute_raw_generic,
     search_generic,
 };
-use crate::{DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
+use crate::{Backend, DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
 
 /// Errors returned by the Diesel SQLite adapter.
 ///
@@ -35,6 +35,12 @@ pub type DieselSqlitePool = DieselPool<DieselSqliteRawConnection>;
 /// when dropped.
 pub type DieselSqliteConnection = DieselObject<DieselSqliteRawConnection>;
 
+
+impl Backend for DieselSqliteRawConnection {
+    const ADAPTER: crate::Adapter = crate::Adapter::Diesel;
+    const DIALECT: crate::Dialect = crate::Dialect::Sqlite;
+}
+
 // -------------------- Backend capability registration --------------------
 
 crate::adapters::common::impl_adapter_capabilities!(
@@ -48,7 +54,8 @@ crate::adapters::common::impl_adapter_capabilities!(
 
 #[async_trait]
 impl DieselBackend for DieselSqliteRawConnection {
-    type Dialect = SqliteDialect;
+    type Compiler = SqliteDialect;
+    const DIALECT: crate::Dialect = crate::Dialect::Sqlite;
     const LAST_INSERT_ID_SQL: Option<&'static str> = Some("SELECT last_insert_rowid() AS id");
 
     async fn search_query(

@@ -35,7 +35,8 @@ impl_mysql_capabilities!([impl<'a>] ::sqlx::Transaction<'a, ::sqlx::MySql>);
 
 #[async_trait]
 impl SqlxBackend for MySql {
-    type Dialect = MysqlDialect;
+    type Compiler = MysqlDialect;
+    const DIALECT: crate::Dialect = crate::Dialect::MySql;
     type Null = Option<String>;
 
     fn null() -> Self::Null {

@@ -21,7 +21,8 @@ pub type SqlxSqliteError = SqlxError;
 
 #[async_trait]
 impl SqlxBackend for Sqlite {
-    type Dialect = SqliteDialect;
+    type Compiler = SqliteDialect;
+    const DIALECT: crate::Dialect = crate::Dialect::Sqlite;
     type Null = Option<String>;
 
     fn null() -> Self::Null {

@@ -218,6 +218,32 @@ The application supplies a compatible implementation, while the library remains 
 
 ## Backend support
 
+Every adapter execution context implements `Backend`, which exposes two
+runtime identifiers independently of its operation capabilities:
+
+```rust
+use unidatabase::{Adapter, Backend, Dialect};
+
+fn inspect<DB: Backend>() {
+    match DB::ADAPTER {
+        Adapter::Sqlx => println!("Using SQLx"),
+        Adapter::Diesel => println!("Using Diesel"),
+        Adapter::Other => println!("Using another adapter"),
+    }
+
+    match DB::DIALECT {
+        Dialect::Sqlite => println!("SQLite"),
+        Dialect::Postgres => println!("PostgreSQL"),
+        Dialect::MySql => println!("MySQL"),
+        Dialect::Other => println!("Another SQL dialect"),
+    }
+}
+```
+
+`Adapter` and `Dialect` are enums, so consumers can match on backend identity
+without relying on string comparisons. Both include an `Other` variant for
+custom integrations.
+
 Backend integrations are enabled through Cargo features. Each adapter provides implementations for the supported database engines and execution contexts.
 
 | Database library | Database | Feature |
@@ -230,6 +256,51 @@ Backend integrations are enabled through Cargo features. Each adapter provides i
 | Diesel Async | MySQL | `diesel-mysql` |
 
 Each backend is enabled independently. The PostgreSQL adapters expose `Mergeable` on PostgreSQL 15 and later. PostgreSQL and MySQL integration tests use `SQLX_POSTGRES_URL`, `SQLX_MYSQL_URL`, `DIESEL_POSTGRES_URL`, and `DIESEL_MYSQL_URL`; in CI, configure the variables for the backends being tested.
+
+## Performance
+
+The following benchmarks compare native SQLx and Diesel operations against equivalent operations performed through Unidatabase using SQLite.
+
+### Query compilation
+
+Measures the time required to compile a Uniquery `SelectQueryNode` into SQL, independently of database execution.
+
+| Operation | Compilation time |
+|---|---:|
+| SQLite SELECT compilation | 6.67 µs |
+
+### Raw execution
+
+Measures raw SQL execution through each driver, comparing native execution against Unidatabase's adapter.
+
+| Driver | Native | Unidatabase | Additional latency | Relative overhead |
+|---|---:|---:|---:|---:|
+| SQLx | 167.37 µs | 175.93 µs | 8.56 µs | +5.1% |
+| Diesel | 113.74 µs | 148.58 µs | 34.84 µs | +30.6% |
+
+### Insert operations
+
+Measures the execution of equivalent INSERT operations using native driver queries and Unidatabase's query builder and adapter.
+
+| Driver | Native | Unidatabase | Additional latency | Relative overhead |
+|---|---:|---:|---:|---:|
+| SQLx | 185.87 µs | 212.75 µs | 26.88 µs | +14.5% |
+| Diesel | 123.19 µs | 212.65 µs | 89.46 µs | +72.6% |
+
+### Search operations
+
+Measures the execution of equivalent SELECT operations, including fetching and decoding the resulting rows.
+
+| Driver | Native | Unidatabase | Additional latency | Relative overhead |
+|---|---:|---:|---:|---:|
+| SQLx | 174.77 µs | 206.43 µs | 31.66 µs | +18.1% |
+| Diesel | 124.46 µs | 153.62 µs | 29.16 µs | +23.4% |
+
+All measurements are in microseconds (µs). Values represent the central estimates reported by Criterion.
+
+The benchmarks use in-memory SQLite databases. Pool acquisition is included in execution timings, while database setup is performed outside timed iterations. Query compilation is measured separately; insert and search timings include Unidatabase's query compilation and execution.
+
+Benchmark results are specific to the machine and environment used for testing and should not be treated as universal performance guarantees.
 
 ## License
 

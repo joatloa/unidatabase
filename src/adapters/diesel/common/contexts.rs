@@ -1,4 +1,4 @@
-//! Shared Diesel Async execution contexts: connections, pools and transactions.
+//! Shared Diesel Async execution contexts: connections, pooled connections and pools.
 
 use async_trait::async_trait;
 use diesel::query_builder::{QueryFragment, SqlQuery};
@@ -9,13 +9,21 @@ use diesel_async::pooled_connection::{
 use uniquery::node::{OperationNode, query::SelectQueryNode};
 
 use crate::{
-    DynamicRow, Poolable, Transactionable,
+    Adapter, Backend, Dialect, DynamicRow, Poolable, Transactionable,
     adapters::common::{AdapterRunner, ExecOutcome},
     capabilities::RawExecutable,
     contexts::TransactionFuture,
 };
 
 use super::{error::DieselError, execution::DieselBackend};
+
+// -------------------- Shared pooled-connection bounds --------------------
+
+type DieselSelect = diesel::dsl::select<
+    diesel::internal::derives::as_expression::Bound<diesel::sql_types::Integer, i32>,
+>;
+
+// -------------------- Native connection --------------------
 
 #[async_trait]
 impl<C: DieselBackend> AdapterRunner for C {
@@ -35,9 +43,41 @@ impl<C: DieselBackend> AdapterRunner for C {
 }
 
 #[async_trait]
+impl<C: DieselBackend> RawExecutable for C {
+    type Error = DieselError;
+
+    async fn execute_raw(&mut self, sql: &str) -> Result<u64, Self::Error> {
+        self.raw_query(sql).await
+    }
+}
+
+// -------------------- Pooled connection: Object<C> --------------------
+
+impl<C> Backend for Object<C>
+where
+    C: DieselBackend + PoolableConnection + 'static,
+    i32: diesel::deserialize::FromSql<diesel::sql_types::Integer, C::Backend>,
+    DieselSelect: QueryFragment<
+            C::Backend,
+            <C::Backend as diesel::backend::SqlDialect>::SelectStatementSyntax,
+        >,
+    for<'a> diesel::dsl::select<diesel::dsl::AsExprOf<i32, diesel::sql_types::Integer>>:
+        diesel_async::methods::LoadQuery<'a, C, i32>,
+    SqlQuery: QueryFragment<C::Backend>,
+{
+    const ADAPTER: Adapter = Adapter::Diesel;
+    const DIALECT: Dialect = C::DIALECT;
+}
+
+#[async_trait]
 impl<C> AdapterRunner for Object<C>
 where
     C: DieselBackend + PoolableConnection + 'static,
+    i32: diesel::deserialize::FromSql<diesel::sql_types::Integer, C::Backend>,
+    DieselSelect: QueryFragment<
+            C::Backend,
+            <C::Backend as diesel::backend::SqlDialect>::SelectStatementSyntax,
+        >,
     for<'a> diesel::dsl::select<diesel::dsl::AsExprOf<i32, diesel::sql_types::Integer>>:
         diesel_async::methods::LoadQuery<'a, C, i32>,
     SqlQuery: QueryFragment<C::Backend>,
@@ -58,9 +98,52 @@ where
 }
 
 #[async_trait]
+impl<C> RawExecutable for Object<C>
+where
+    C: DieselBackend + PoolableConnection + 'static,
+    i32: diesel::deserialize::FromSql<diesel::sql_types::Integer, C::Backend>,
+    DieselSelect: QueryFragment<
+            C::Backend,
+            <C::Backend as diesel::backend::SqlDialect>::SelectStatementSyntax,
+        >,
+    for<'a> diesel::dsl::select<diesel::dsl::AsExprOf<i32, diesel::sql_types::Integer>>:
+        diesel_async::methods::LoadQuery<'a, C, i32>,
+    SqlQuery: QueryFragment<C::Backend>,
+{
+    type Error = DieselError;
+
+    async fn execute_raw(&mut self, sql: &str) -> Result<u64, Self::Error> {
+        (&mut **self).raw_query(sql).await
+    }
+}
+
+// -------------------- Pool: Pool<C> --------------------
+
+impl<C> Backend for Pool<C>
+where
+    C: DieselBackend + PoolableConnection + 'static,
+    i32: diesel::deserialize::FromSql<diesel::sql_types::Integer, C::Backend>,
+    DieselSelect: QueryFragment<
+            C::Backend,
+            <C::Backend as diesel::backend::SqlDialect>::SelectStatementSyntax,
+        >,
+    for<'a> diesel::dsl::select<diesel::dsl::AsExprOf<i32, diesel::sql_types::Integer>>:
+        diesel_async::methods::LoadQuery<'a, C, i32>,
+    SqlQuery: QueryFragment<C::Backend>,
+{
+    const ADAPTER: Adapter = Adapter::Diesel;
+    const DIALECT: Dialect = C::DIALECT;
+}
+
+#[async_trait]
 impl<C> AdapterRunner for Pool<C>
 where
     C: DieselBackend + PoolableConnection + 'static,
+    i32: diesel::deserialize::FromSql<diesel::sql_types::Integer, C::Backend>,
+    DieselSelect: QueryFragment<
+            C::Backend,
+            <C::Backend as diesel::backend::SqlDialect>::SelectStatementSyntax,
+        >,
     for<'a> diesel::dsl::select<diesel::dsl::AsExprOf<i32, diesel::sql_types::Integer>>:
         diesel_async::methods::LoadQuery<'a, C, i32>,
     SqlQuery: QueryFragment<C::Backend>,
@@ -72,6 +155,7 @@ where
             .get()
             .await
             .map_err(|error| DieselError::Pool(error.to_string()))?;
+
         connection.search_query(node).await
     }
 
@@ -84,31 +168,8 @@ where
             .get()
             .await
             .map_err(|error| DieselError::Pool(error.to_string()))?;
+
         connection.execute_query(node, want_insert_id).await
-    }
-}
-
-#[async_trait]
-impl<C: DieselBackend> RawExecutable for C {
-    type Error = DieselError;
-
-    async fn execute_raw(&mut self, sql: &str) -> Result<u64, Self::Error> {
-        self.raw_query(sql).await
-    }
-}
-
-#[async_trait]
-impl<C> RawExecutable for Object<C>
-where
-    C: DieselBackend + PoolableConnection + 'static,
-    for<'a> diesel::dsl::select<diesel::dsl::AsExprOf<i32, diesel::sql_types::Integer>>:
-        diesel_async::methods::LoadQuery<'a, C, i32>,
-    SqlQuery: QueryFragment<C::Backend>,
-{
-    type Error = DieselError;
-
-    async fn execute_raw(&mut self, sql: &str) -> Result<u64, Self::Error> {
-        (&mut **self).raw_query(sql).await
     }
 }
 
@@ -116,6 +177,11 @@ where
 impl<C> RawExecutable for Pool<C>
 where
     C: DieselBackend + PoolableConnection + 'static,
+    i32: diesel::deserialize::FromSql<diesel::sql_types::Integer, C::Backend>,
+    DieselSelect: QueryFragment<
+            C::Backend,
+            <C::Backend as diesel::backend::SqlDialect>::SelectStatementSyntax,
+        >,
     for<'a> diesel::dsl::select<diesel::dsl::AsExprOf<i32, diesel::sql_types::Integer>>:
         diesel_async::methods::LoadQuery<'a, C, i32>,
     SqlQuery: QueryFragment<C::Backend>,
@@ -127,6 +193,7 @@ where
             .get()
             .await
             .map_err(|error| DieselError::Pool(error.to_string()))?;
+
         connection.raw_query(sql).await
     }
 }
@@ -135,6 +202,11 @@ where
 impl<C> Poolable for Pool<C>
 where
     C: DieselBackend + PoolableConnection + 'static,
+    i32: diesel::deserialize::FromSql<diesel::sql_types::Integer, C::Backend>,
+    DieselSelect: QueryFragment<
+            C::Backend,
+            <C::Backend as diesel::backend::SqlDialect>::SelectStatementSyntax,
+        >,
     for<'a> diesel::dsl::select<diesel::dsl::AsExprOf<i32, diesel::sql_types::Integer>>:
         diesel_async::methods::LoadQuery<'a, C, i32>,
     SqlQuery: QueryFragment<C::Backend>,
@@ -152,14 +224,14 @@ where
 #[async_trait]
 impl<C> Transactionable for Pool<C>
 where
-    C: DieselBackend + PoolableConnection + 'static,
+    C: DieselBackend + Backend + PoolableConnection + 'static,
     i32: diesel::deserialize::FromSql<diesel::sql_types::Integer, C::Backend>,
-    diesel::dsl::select<
-        diesel::internal::derives::as_expression::Bound<diesel::sql_types::Integer, i32>,
-    >: QueryFragment<
+    DieselSelect: QueryFragment<
             C::Backend,
             <C::Backend as diesel::backend::SqlDialect>::SelectStatementSyntax,
         >,
+    for<'a> diesel::dsl::select<diesel::dsl::AsExprOf<i32, diesel::sql_types::Integer>>:
+        diesel_async::methods::LoadQuery<'a, C, i32>,
     SqlQuery: QueryFragment<C::Backend>,
 {
     type Error = DieselError;
@@ -175,6 +247,7 @@ where
             .get()
             .await
             .map_err(|error| DieselError::Pool(error.to_string()))?;
+
         (*connection)
             .transaction(async move |raw| callback(raw).await)
             .await

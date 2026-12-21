@@ -19,7 +19,7 @@ use uniquery::{
 };
 
 use crate::{
-    DatabaseValue, DynamicRow,
+    DatabaseValue, Dialect, DynamicRow,
     adapters::common::{DatabaseParam, ExecOutcome, compile_dialect, database_params},
 };
 
@@ -206,7 +206,8 @@ impl<DB: DieselValueDecode> diesel::deserialize::FromSql<Any, DB> for DatabaseVa
 #[async_trait]
 pub(crate) trait DieselBackend: AsyncConnectionCore + Send + Sized {
     /// Uniquery dialect used to compile operations for this backend.
-    type Dialect: SqlCompiler + Default;
+    type Compiler: SqlCompiler + Default;
+    const DIALECT: Dialect;
     /// SQL that returns the last generated id on the same connection, if any.
     const LAST_INSERT_ID_SQL: Option<&'static str>;
 

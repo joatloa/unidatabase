@@ -26,9 +26,10 @@ libsqlite3-sys = { version = "0.30", optional = true, features = ["bundled"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+criterion = { version = "0.5.1", features = ["async_tokio"] }
 
 [features]
-default = []
+default = ["full"]
 
 # Adapter features
 sqlx = ["dep:sqlx"]
@@ -53,3 +54,8 @@ full = ["sqlx-all", "diesel-all"]
 name = "users"
 path = "examples/users.rs"
 required-features = ["sqlx-sqlite"]
+
+[[bench]]
+name = "sqlite"
+harness = false
+required-features = ["sqlx-sqlite", "diesel-sqlite"]

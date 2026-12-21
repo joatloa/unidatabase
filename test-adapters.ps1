@@ -6,7 +6,6 @@ $DockerDesktopPath = Join-Path $env:ProgramFiles "Docker\Docker\Docker Desktop.e
 $DockerTimeoutSec  = 300
 $ServiceTimeoutSec = 120
 $Services          = @("mysql", "postgres")
-$CargoFeatures     = "sqlx-postgres sqlx-mysql diesel-postgres diesel-mysql"
 
 $PostgresUrl = "postgres://postgres:1234@localhost:15432/unidatabase_test"
 $MysqlUrl    = "mysql://root:1234@localhost:13306/unidatabase_test"
@@ -109,7 +108,7 @@ $env:DIESEL_MYSQL_URL    = $MysqlUrl
 
 try {
     Write-Step "Running cargo tests..."
-    cargo test --features $CargoFeatures
+    cargo test --all-features
     $testExitCode = $LASTEXITCODE
 
     if ($testExitCode -eq 0) {

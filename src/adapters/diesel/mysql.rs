@@ -16,7 +16,7 @@ use super::common::{
     DieselBackend, DieselError, DieselValueDecode, execute_generic, execute_raw_generic,
     search_generic,
 };
-use crate::{DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
+use crate::{Backend, DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
 
 /// Errors returned by the Diesel MySQL adapter.
 ///
@@ -33,6 +33,12 @@ pub type DieselMySqlPool = DieselPool<DieselMySqlRawConnection>;
 /// when dropped.
 pub type DieselMySqlConnection = DieselObject<DieselMySqlRawConnection>;
 
+
+impl Backend for DieselMySqlRawConnection {
+    const ADAPTER: crate::Adapter = crate::Adapter::Diesel;
+    const DIALECT: crate::Dialect = crate::Dialect::MySql;
+}
+
 // -------------------- Backend capability registration --------------------
 
 crate::adapters::common::impl_adapter_capabilities!(
@@ -48,7 +54,8 @@ crate::adapters::common::impl_adapter_capabilities!(
 
 #[async_trait]
 impl DieselBackend for DieselMySqlRawConnection {
-    type Dialect = MysqlDialect;
+    type Compiler = MysqlDialect;
+    const DIALECT: crate::Dialect = crate::Dialect::MySql;
     const LAST_INSERT_ID_SQL: Option<&'static str> = Some("SELECT LAST_INSERT_ID() AS id");
 
     async fn search_query(

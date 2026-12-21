@@ -9,12 +9,16 @@ use std::pin::Pin;
 
 use async_trait::async_trait;
 
+use crate::Backend;
+
 // -------------------- Pool --------------------
 
 /// Acquires a backend connection from a pool.
 ///
-/// This trait deliberately makes no assumptions about the capabilities of the
-/// returned connection. Consumers can express those requirements separately.
+/// The acquired connection should report the same adapter and dialect as the
+/// pool. This trait deliberately makes no assumptions about the
+/// capabilities of that connection; consumers express those requirements
+/// separately.
 ///
 /// # Examples
 ///
@@ -34,9 +38,9 @@ use async_trait::async_trait;
 /// }
 /// ```
 #[async_trait]
-pub trait Poolable: Send + Sync {
+pub trait Poolable: Backend + Send + Sync {
     /// The connection type handed out by the pool.
-    type Connection: Send;
+    type Connection: Backend + Send;
     /// The error returned when a connection cannot be acquired.
     type Error: std::error::Error + Send + Sync + 'static;
 
@@ -56,9 +60,9 @@ pub type TransactionFuture<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>>
 
 /// Runs work inside a transaction.
 ///
-/// The callback receives the backend's transaction execution context. The
-/// implementation commits when the callback returns `Ok` and rolls back when
-/// it returns `Err`.
+/// The callback receives a transaction context that reports the same adapter
+/// and dialect as its parent. The implementation commits when the callback
+/// returns `Ok` and rolls back when it returns `Err`.
 ///
 /// # Examples
 ///
@@ -83,11 +87,11 @@ pub type TransactionFuture<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>>
 /// }
 /// ```
 #[async_trait]
-pub trait Transactionable: Send {
+pub trait Transactionable: Backend + Send {
     /// The error type for starting, running, committing or rolling back.
     type Error: std::error::Error + Send + Sync + 'static;
     /// The execution context passed to the callback.
-    type Transaction: Send;
+    type Transaction: Backend + Send;
 
     /// Begins a transaction, runs `callback` inside it and finishes it.
     ///
