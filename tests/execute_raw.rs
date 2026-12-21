@@ -9,6 +9,7 @@ use unidatabase::{Transactionable, capabilities::RawExecutable};
 
 /// Checks `execute_raw` on a pool and inside committed and rolled back
 /// transactions. `name` keeps each adapter's table separate on a shared server.
+#[allow(unused)]
 async fn raw_smoke<D>(mut db: D, name: &str)
 where
     D: Transactionable + RawExecutable<Error = <D as Transactionable>::Error>,

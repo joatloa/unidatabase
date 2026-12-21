@@ -4,6 +4,7 @@ use unidatabase::backend::{Adapter, Backend, Dialect};
 
 // -------------------- Shared Test Logic --------------------
 
+#[allow(unused)]
 fn assert_backend<B: Backend>(adapter: Adapter, dialect: Dialect) {
     assert_eq!(B::ADAPTER, adapter);
     assert_eq!(B::DIALECT, dialect);

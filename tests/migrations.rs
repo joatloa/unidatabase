@@ -8,6 +8,7 @@ use unidatabase::capabilities::{Migration, Migrationable};
 
 /// Applies, rolls back and reapplies one migration, then cleans up.
 /// `name` keeps each backend's id and table separate on a shared server.
+#[allow(unused)]
 async fn migration_lifecycle<D>(mut db: D, name: &str)
 where
     D: Migrationable,
