@@ -1,6 +1,7 @@
+use sqlx::sqlite::SqlitePoolOptions;
 use unidatabase::{
     DatabaseValue, Transactionable,
-    adapters::sqlx::{SqlxSqliteError, in_memory_sqlite_pool},
+    adapters::sqlx::{SqlxSqliteError, SqlxSqlitePool},
     capabilities::{Deletable, Insertable, RawExecutable, Searchable},
 };
 use uniquery::{
@@ -82,7 +83,11 @@ where
 
 #[tokio::main]
 async fn main() -> Result<(), SqlxSqliteError> {
-    let mut pool = in_memory_sqlite_pool().await?;
+    // The consumer builds the database with SQLx; Unidatabase only adapts it.
+    let mut pool: SqlxSqlitePool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await?;
 
     pool.execute_raw(
         "CREATE TABLE users (

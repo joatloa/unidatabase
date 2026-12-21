@@ -5,7 +5,7 @@ use sqlx::{
     Column, Database, Encode, Row, Type, TypeInfo, ValueRef,
     encode::IsNull,
     pool::PoolConnection,
-    postgres::{PgPoolOptions, PgTypeInfo, Postgres},
+    postgres::{PgTypeInfo, Postgres},
 };
 use uniquery::{
     compiler::PostgresDialect,
@@ -159,16 +159,4 @@ impl SqlxBackend for Postgres {
     async fn raw_query(connection: &mut Self::Connection, sql: &str) -> Result<u64, SqlxError> {
         raw_on::<Postgres>(connection, sql).await
     }
-}
-
-/// Builds a SQLx PostgreSQL pool for `url`, holding at most `max_connections`
-/// connections.
-pub async fn connect_postgres_pool(
-    url: &str,
-    max_connections: u32,
-) -> Result<SqlxPostgresPool, SqlxError> {
-    Ok(PgPoolOptions::new()
-        .max_connections(max_connections)
-        .connect(url)
-        .await?)
 }

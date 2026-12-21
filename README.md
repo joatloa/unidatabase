@@ -105,14 +105,17 @@ The backend integrations are optional. Libraries that depend only on Unidatabase
 
 ## Quick start
 
-This example creates an in-memory SQLite database using SQLx, inserts a record, and retrieves it.
+Unidatabase does not create or configure databases. Build a pool or connection with your database library as you normally would, then use it through Unidatabase's capabilities.
+
+This example creates an in-memory SQLite pool with SQLx, inserts a record, and retrieves it.
 
 ```rust
 use unidatabase::{
     DatabaseValue,
-    adapters::sqlx::{SqlxSqliteError, in_memory_sqlite_pool},
+    adapters::sqlx::{SqlxSqliteError, SqlxSqlitePool},
     capabilities::{Insertable, RawExecutable, Searchable},
 };
+use sqlx::sqlite::SqlitePoolOptions;
 use uniquery::{
     builder::{InsertQueryBuilder, SelectQueryBuilder},
     node::{expression::Operator, reference::col, value::val},
@@ -120,7 +123,10 @@ use uniquery::{
 
 #[tokio::main]
 async fn main() -> Result<(), SqlxSqliteError> {
-    let mut db = in_memory_sqlite_pool().await?;
+    let mut db: SqlxSqlitePool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await?;
 
     db.execute_raw(
         "CREATE TABLE users (

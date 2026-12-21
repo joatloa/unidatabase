@@ -1,9 +1,35 @@
 //! The same behavioural suite, run against every SQLite adapter.
 
+/// Pools are built with each library directly: the crate only implements the
+/// capability traits, it does not construct databases.
+mod support {
+    #[cfg(feature = "sqlx-sqlite")]
+    pub async fn sqlx_memory_pool() -> unidatabase::adapters::sqlx::SqlxSqlitePool {
+        sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .min_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap()
+    }
+
+    #[cfg(feature = "diesel-sqlite")]
+    pub async fn diesel_memory_pool() -> unidatabase::adapters::diesel::DieselSqlitePool {
+        use diesel_async::pooled_connection::{AsyncDieselConnectionManager, deadpool::Pool};
+        use unidatabase::adapters::diesel::DieselSqliteRawConnection;
+
+        let manager = AsyncDieselConnectionManager::<DieselSqliteRawConnection>::new(":memory:");
+        Pool::builder(manager).max_size(1).build().unwrap()
+    }
+}
+
 macro_rules! sqlite_adapter_tests {
-    ($module:ident, $feature:literal, $pool:ty, $error:ty, $make_pool:path) => {
+    ($module:ident, $feature:literal, $pool:ty, $error:ty, $make_pool:ident) => {
         #[cfg(feature = $feature)]
         mod $module {
+            use super::support::$make_pool;
             use unidatabase::{
                 DatabaseValue, ErrorKind, Transactionable,
                 capabilities::{Insertable, RawExecutable, Searchable},
@@ -17,7 +43,7 @@ macro_rules! sqlite_adapter_tests {
             type Error = $error;
 
             async fn events_pool() -> Pool {
-                let mut pool: Pool = $make_pool().await.unwrap();
+                let mut pool: Pool = $make_pool().await;
                 pool.execute_raw(
                     "CREATE TABLE events (id INTEGER PRIMARY KEY, label TEXT NOT NULL)",
                 )
@@ -42,7 +68,7 @@ macro_rules! sqlite_adapter_tests {
 
             #[tokio::test]
             async fn insert_and_dynamic_select() {
-                let mut pool: Pool = $make_pool().await.unwrap();
+                let mut pool: Pool = $make_pool().await;
                 pool.execute_raw(
                     "CREATE TABLE users (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -80,7 +106,7 @@ macro_rules! sqlite_adapter_tests {
 
             #[tokio::test]
             async fn float_round_trips_exactly() {
-                let mut pool: Pool = $make_pool().await.unwrap();
+                let mut pool: Pool = $make_pool().await;
                 pool.execute_raw("CREATE TABLE m (x REAL NOT NULL)")
                     .await
                     .unwrap();
@@ -161,7 +187,7 @@ sqlite_adapter_tests!(
     "sqlx-sqlite",
     unidatabase::adapters::sqlx::SqlxSqlitePool,
     unidatabase::adapters::sqlx::SqlxSqliteError,
-    unidatabase::adapters::sqlx::in_memory_sqlite_pool
+    sqlx_memory_pool
 );
 
 sqlite_adapter_tests!(
@@ -169,5 +195,5 @@ sqlite_adapter_tests!(
     "diesel-sqlite",
     unidatabase::adapters::diesel::DieselSqlitePool,
     unidatabase::adapters::diesel::DieselSqliteError,
-    unidatabase::adapters::diesel::in_memory_sqlite_pool
+    diesel_memory_pool
 );

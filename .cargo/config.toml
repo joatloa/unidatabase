@@ -1,8 +1,20 @@
 [alias]
-# Tests
-test-sqlx = "test --features sqlx-sqlite"
-test-diesel = "test --features diesel-sqlite"
-test-adapters = "test --features sqlx-sqlite,diesel-sqlite"
+# SQLite tests
+test-sqlite-sqlx  = "test --features sqlx-sqlite"
+test-sqlite-diesel = "test --features diesel-sqlite"
+test-sqlite       = "test --features sqlx-sqlite,diesel-sqlite"
+
+# Server tests (Docker required)
+test-postgres     = "test --features sqlx-postgres,diesel-postgres --test server_adapters"
+test-mysql        = "test --features sqlx-mysql,diesel-mysql --test server_adapters"
+test-server       = "test --features sqlx-postgres,sqlx-mysql,diesel-postgres,diesel-mysql --test server_adapters"
+
+# All tests (Docker required)
+test-all          = "test --all-features"
+
+# Documentation
+docs              = "doc --all-features --no-deps"
+docs-open         = "doc --all-features --open --no-deps"
 
 # Examples
-run-users = "run --example users --features sqlx-sqlite"
+run-users         = "run --example users --features sqlx-sqlite"

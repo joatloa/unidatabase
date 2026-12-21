@@ -7,10 +7,7 @@ use diesel::{
     serialize::{self, IsNull, Output, ToSql},
     sql_types::{BigInt, Binary, Bool, Double, HasSqlType, SqlType, Text, is_nullable},
 };
-use diesel_async::pooled_connection::{
-    AsyncDieselConnectionManager,
-    deadpool::{Object as DieselObject, Pool as DieselPool},
-};
+use diesel_async::pooled_connection::deadpool::{Object as DieselObject, Pool as DieselPool};
 use uniquery::{
     compiler::PostgresDialect,
     node::{OperationNode, query::SelectQueryNode},
@@ -27,7 +24,7 @@ use crate::{DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
 /// This is an alias for the shared [`DieselError`] type.
 pub type DieselPostgresError = DieselError;
 
-// -------------------- Backend Type Aliases & Constructors --------------------
+// -------------------- Backend Type Aliases --------------------
 
 /// Native asynchronous Diesel connection for this backend.
 pub type DieselPostgresRawConnection = diesel_async::AsyncPgConnection;
@@ -47,35 +44,6 @@ crate::adapters::common::impl_adapter_capabilities!(
     [impl] DieselPostgresPool,
     DieselError
 );
-
-/// Builds a Diesel Async PostgreSQL pool for `url`, holding at most
-/// `max_connections` connections.
-///
-/// Connections are opened lazily, so a bad `url` surfaces when the first
-/// connection is acquired rather than here.
-///
-/// # Examples
-///
-/// ```no_run
-/// use unidatabase::Poolable;
-/// use unidatabase::adapters::diesel::{DieselPostgresError, connect_postgres_pool};
-///
-/// # async fn demo() -> Result<(), DieselPostgresError> {
-/// let pool = connect_postgres_pool("postgres://user:password@localhost/app", 5).await?;
-/// let _connection = pool.acquire().await?;
-/// # Ok(())
-/// # }
-/// ```
-pub async fn connect_postgres_pool(
-    url: &str,
-    max_connections: usize,
-) -> Result<DieselPostgresPool, DieselPostgresError> {
-    let manager = AsyncDieselConnectionManager::<DieselPostgresRawConnection>::new(url);
-    DieselPool::builder(manager)
-        .max_size(max_connections)
-        .build()
-        .map_err(|error| DieselPostgresError::Pool(error.to_string()))
-}
 
 // -------------------- Backend Configuration & Capabilities --------------------
 

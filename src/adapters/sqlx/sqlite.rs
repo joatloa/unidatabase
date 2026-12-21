@@ -1,11 +1,7 @@
 //! SQLite backend for the shared SQLx adapter.
 
 use async_trait::async_trait;
-use sqlx::{
-    Column, Row, TypeInfo, ValueRef,
-    pool::PoolConnection,
-    sqlite::{Sqlite, SqlitePoolOptions},
-};
+use sqlx::{Column, Row, TypeInfo, ValueRef, pool::PoolConnection, sqlite::Sqlite};
 use uniquery::{
     compiler::SqliteDialect,
     node::{OperationNode, query::SelectQueryNode},
@@ -95,27 +91,4 @@ impl SqlxBackend for Sqlite {
     async fn raw_query(connection: &mut Self::Connection, sql: &str) -> Result<u64, SqlxError> {
         raw_on::<Sqlite>(connection, sql).await
     }
-}
-
-/// Builds a SQLx SQLite pool for `url`, holding at most `max_connections`
-/// connections.
-pub async fn connect_sqlite_pool(
-    url: &str,
-    max_connections: u32,
-) -> Result<SqlxSqlitePool, SqlxError> {
-    Ok(SqlitePoolOptions::new()
-        .max_connections(max_connections)
-        .connect(url)
-        .await?)
-}
-
-/// Creates a single-connection in-memory SQLx SQLite pool.
-pub async fn in_memory_sqlite_pool() -> Result<SqlxSqlitePool, SqlxError> {
-    Ok(SqlitePoolOptions::new()
-        .max_connections(1)
-        .min_connections(1)
-        .idle_timeout(None)
-        .max_lifetime(None)
-        .connect("sqlite::memory:")
-        .await?)
 }

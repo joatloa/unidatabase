@@ -1,11 +1,7 @@
 //! MySQL backend for the shared SQLx adapter.
 
 use async_trait::async_trait;
-use sqlx::{
-    Column, Row, TypeInfo, ValueRef,
-    mysql::{MySql, MySqlPoolOptions},
-    pool::PoolConnection,
-};
+use sqlx::{Column, Row, TypeInfo, ValueRef, mysql::MySql, pool::PoolConnection};
 use uniquery::{
     compiler::MysqlDialect,
     node::{OperationNode, query::SelectQueryNode},
@@ -145,16 +141,4 @@ impl SqlxBackend for MySql {
     async fn raw_query(connection: &mut Self::Connection, sql: &str) -> Result<u64, SqlxError> {
         raw_on::<MySql>(connection, sql).await
     }
-}
-
-/// Builds a SQLx MySQL pool for `url`, holding at most `max_connections`
-/// connections.
-pub async fn connect_mysql_pool(
-    url: &str,
-    max_connections: u32,
-) -> Result<SqlxMySqlPool, SqlxError> {
-    Ok(MySqlPoolOptions::new()
-        .max_connections(max_connections)
-        .connect(url)
-        .await?)
 }

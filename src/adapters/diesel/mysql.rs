@@ -6,10 +6,7 @@ use diesel::{
     mysql::{Mysql, MysqlType, MysqlValue},
     sql_types::{BigInt, Double, Nullable, Text},
 };
-use diesel_async::pooled_connection::{
-    AsyncDieselConnectionManager,
-    deadpool::{Object as DieselObject, Pool as DieselPool},
-};
+use diesel_async::pooled_connection::deadpool::{Object as DieselObject, Pool as DieselPool};
 use uniquery::{
     compiler::MysqlDialect,
     node::{OperationNode, query::SelectQueryNode},
@@ -26,7 +23,7 @@ use crate::{DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
 /// This is an alias for the shared [`DieselError`] type.
 pub type DieselMySqlError = DieselError;
 
-// -------------------- Backend Type Aliases & Constructors --------------------
+// -------------------- Backend Type Aliases --------------------
 
 /// Native asynchronous Diesel connection for this backend.
 pub type DieselMySqlRawConnection = diesel_async::AsyncMysqlConnection;
@@ -46,35 +43,6 @@ crate::adapters::common::impl_adapter_capabilities!(
     [impl] DieselMySqlPool,
     DieselError
 );
-
-/// Builds a Diesel Async MySQL pool for `url`, holding at most
-/// `max_connections` connections.
-///
-/// Connections are opened lazily, so a bad `url` surfaces when the first
-/// connection is acquired rather than here.
-///
-/// # Examples
-///
-/// ```no_run
-/// use unidatabase::Poolable;
-/// use unidatabase::adapters::diesel::{DieselMySqlError, connect_mysql_pool};
-///
-/// # async fn demo() -> Result<(), DieselMySqlError> {
-/// let pool = connect_mysql_pool("mysql://user:password@localhost/app", 5).await?;
-/// let _connection = pool.acquire().await?;
-/// # Ok(())
-/// # }
-/// ```
-pub async fn connect_mysql_pool(
-    url: &str,
-    max_connections: usize,
-) -> Result<DieselMySqlPool, DieselMySqlError> {
-    let manager = AsyncDieselConnectionManager::<DieselMySqlRawConnection>::new(url);
-    DieselPool::builder(manager)
-        .max_size(max_connections)
-        .build()
-        .map_err(|error| DieselMySqlError::Pool(error.to_string()))
-}
 
 // -------------------- Backend Configuration & Capabilities --------------------
 

@@ -3,19 +3,60 @@
 //! Set the adapter-specific URL environment variable to run a backend's tests.
 //! In CI (`CI` is set), missing URLs are treated as configuration errors.
 
+/// Pools are built with each library directly: the crate only implements the
+/// capability traits, it does not construct databases.
+mod support {
+    #[cfg(feature = "sqlx-postgres")]
+    pub async fn sqlx_postgres(url: &str) -> unidatabase::adapters::sqlx::SqlxPostgresPool {
+        sqlx::postgres::PgPoolOptions::new()
+            .max_connections(2)
+            .connect(url)
+            .await
+            .expect("connect to test database")
+    }
+
+    #[cfg(feature = "sqlx-mysql")]
+    pub async fn sqlx_mysql(url: &str) -> unidatabase::adapters::sqlx::SqlxMySqlPool {
+        sqlx::mysql::MySqlPoolOptions::new()
+            .max_connections(2)
+            .connect(url)
+            .await
+            .expect("connect to test database")
+    }
+
+    #[cfg(feature = "diesel-postgres")]
+    pub async fn diesel_postgres(url: &str) -> unidatabase::adapters::diesel::DieselPostgresPool {
+        use diesel_async::pooled_connection::{AsyncDieselConnectionManager, deadpool::Pool};
+        use unidatabase::adapters::diesel::DieselPostgresRawConnection;
+
+        let manager = AsyncDieselConnectionManager::<DieselPostgresRawConnection>::new(url);
+        Pool::builder(manager).max_size(2).build().unwrap()
+    }
+
+    #[cfg(feature = "diesel-mysql")]
+    pub async fn diesel_mysql(url: &str) -> unidatabase::adapters::diesel::DieselMySqlPool {
+        use diesel_async::pooled_connection::{AsyncDieselConnectionManager, deadpool::Pool};
+        use unidatabase::adapters::diesel::DieselMySqlRawConnection;
+
+        let manager = AsyncDieselConnectionManager::<DieselMySqlRawConnection>::new(url);
+        Pool::builder(manager).max_size(2).build().unwrap()
+    }
+}
+
 macro_rules! server_adapter_tests {
     (
         $module:ident,
         $feature:literal,
         $pool:ty,
         $error:ty,
-        $connect:path,
+        $connect:ident,
         $url_env:literal,
         $table:literal,
         $table_ddl:literal
     ) => {
         #[cfg(feature = $feature)]
         mod $module {
+            use super::support::$connect;
             use unidatabase::{
                 Transactionable,
                 capabilities::{Insertable, RawExecutable, Searchable},
@@ -41,7 +82,7 @@ macro_rules! server_adapter_tests {
                     }
                 };
 
-                Some($connect(&url, 2).await.expect("connect to test database"))
+                Some($connect(&url).await)
             }
 
             fn insert_node() -> uniquery::node::query::InsertQueryNode {
@@ -100,7 +141,7 @@ server_adapter_tests!(
     "sqlx-postgres",
     unidatabase::adapters::sqlx::SqlxPostgresPool,
     unidatabase::adapters::sqlx::SqlxPostgresError,
-    unidatabase::adapters::sqlx::connect_postgres_pool,
+    sqlx_postgres,
     "SQLX_POSTGRES_URL",
     "unidatabase_sqlx_postgres_smoke",
     "CREATE TABLE unidatabase_sqlx_postgres_smoke (id BIGSERIAL PRIMARY KEY, label TEXT NOT NULL)"
@@ -111,7 +152,7 @@ server_adapter_tests!(
     "sqlx-mysql",
     unidatabase::adapters::sqlx::SqlxMySqlPool,
     unidatabase::adapters::sqlx::SqlxMySqlError,
-    unidatabase::adapters::sqlx::connect_mysql_pool,
+    sqlx_mysql,
     "SQLX_MYSQL_URL",
     "unidatabase_sqlx_mysql_smoke",
     "CREATE TABLE unidatabase_sqlx_mysql_smoke (id BIGINT AUTO_INCREMENT PRIMARY KEY, label TEXT NOT NULL)"
@@ -122,7 +163,7 @@ server_adapter_tests!(
     "diesel-postgres",
     unidatabase::adapters::diesel::DieselPostgresPool,
     unidatabase::adapters::diesel::DieselPostgresError,
-    unidatabase::adapters::diesel::connect_postgres_pool,
+    diesel_postgres,
     "DIESEL_POSTGRES_URL",
     "unidatabase_diesel_postgres_smoke",
     "CREATE TABLE unidatabase_diesel_postgres_smoke (id BIGSERIAL PRIMARY KEY, label TEXT NOT NULL)"
@@ -133,7 +174,7 @@ server_adapter_tests!(
     "diesel-mysql",
     unidatabase::adapters::diesel::DieselMySqlPool,
     unidatabase::adapters::diesel::DieselMySqlError,
-    unidatabase::adapters::diesel::connect_mysql_pool,
+    diesel_mysql,
     "DIESEL_MYSQL_URL",
     "unidatabase_diesel_mysql_smoke",
     "CREATE TABLE unidatabase_diesel_mysql_smoke (id BIGINT AUTO_INCREMENT PRIMARY KEY, label TEXT NOT NULL)"

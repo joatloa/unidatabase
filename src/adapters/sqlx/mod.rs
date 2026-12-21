@@ -15,16 +15,10 @@ pub mod sqlite;
 pub use common::SqlxError;
 
 #[cfg(feature = "sqlx-mysql")]
-pub use mysql::{
-    SqlxMySqlConnection, SqlxMySqlError, SqlxMySqlPool, SqlxMySqlTransaction, connect_mysql_pool,
-};
+pub use mysql::{SqlxMySqlConnection, SqlxMySqlError, SqlxMySqlPool, SqlxMySqlTransaction};
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres::{
     SqlxPostgresConnection, SqlxPostgresError, SqlxPostgresPool, SqlxPostgresTransaction,
-    connect_postgres_pool,
 };
 #[cfg(feature = "sqlx-sqlite")]
-pub use sqlite::{
-    SqlxSqliteConnection, SqlxSqliteError, SqlxSqlitePool, SqlxSqliteTransaction,
-    connect_sqlite_pool, in_memory_sqlite_pool,
-};
+pub use sqlite::{SqlxSqliteConnection, SqlxSqliteError, SqlxSqlitePool, SqlxSqliteTransaction};

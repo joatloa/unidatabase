@@ -107,15 +107,26 @@ $env:SQLX_MYSQL_URL     = $MysqlUrl
 $env:DIESEL_POSTGRES_URL = $PostgresUrl
 $env:DIESEL_MYSQL_URL    = $MysqlUrl
 
-Write-Step "Running cargo tests..."
-cargo test --features $CargoFeatures
-$testExitCode = $LASTEXITCODE
+try {
+    Write-Step "Running cargo tests..."
+    cargo test --features $CargoFeatures
+    $testExitCode = $LASTEXITCODE
 
-Write-Host ""
-if ($testExitCode -eq 0) {
-    Write-Host "All server adapter tests passed." -ForegroundColor Green
-} else {
-    Write-Host "Some server adapter tests failed (exit code $testExitCode)." -ForegroundColor Red
+    if ($testExitCode -eq 0) {
+        Write-Ok "All server adapter tests passed."
+    } else {
+        Write-Fail "Some server adapter tests failed (exit code $testExitCode)."
+    }
+}
+finally {
+    Write-Step "Stopping databases..."
+    docker compose down
+
+    if ($LASTEXITCODE -eq 0) {
+        Write-Ok "Containers stopped"
+    } else {
+        Write-Fail "Failed to stop containers"
+    }
 }
 
 exit $testExitCode

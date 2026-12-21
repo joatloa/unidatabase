@@ -6,10 +6,7 @@ use diesel::{
     sql_types::{BigInt, Binary, Double, Nullable, Text},
     sqlite::{Sqlite, SqliteType, SqliteValue},
 };
-use diesel_async::pooled_connection::{
-    AsyncDieselConnectionManager,
-    deadpool::{Object as DieselObject, Pool as DieselPool},
-};
+use diesel_async::pooled_connection::deadpool::{Object as DieselObject, Pool as DieselPool};
 use uniquery::{
     compiler::SqliteDialect,
     node::{OperationNode, query::SelectQueryNode},
@@ -26,7 +23,7 @@ use crate::{DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
 /// This is an alias for the shared [`DieselError`] type.
 pub type DieselSqliteError = DieselError;
 
-// -------------------- Backend Type Aliases & Constructors --------------------
+// -------------------- Backend Type Aliases --------------------
 
 /// Diesel Async's SQLite wrapper runs synchronous SQLite work on a blocking
 /// thread. This is the backend's native connection type for this adapter.
@@ -37,53 +34,6 @@ pub type DieselSqlitePool = DieselPool<DieselSqliteRawConnection>;
 /// A connection checked out of a [`DieselSqlitePool`]; returned to the pool
 /// when dropped.
 pub type DieselSqliteConnection = DieselObject<DieselSqliteRawConnection>;
-
-/// Builds a Diesel Async SQLite pool for `url`, holding at most
-/// `max_connections` connections.
-///
-/// Connections are opened lazily, so a bad `url` surfaces when the first
-/// connection is acquired rather than here.
-///
-/// # Examples
-///
-/// ```no_run
-/// use unidatabase::Poolable;
-/// use unidatabase::adapters::diesel::{DieselSqliteError, connect_sqlite_pool};
-///
-/// # async fn demo() -> Result<(), DieselSqliteError> {
-/// let pool = connect_sqlite_pool("app.db", 5).await?;
-/// let _connection = pool.acquire().await?;
-/// # Ok(())
-/// # }
-/// ```
-pub async fn connect_sqlite_pool(
-    url: &str,
-    max_connections: usize,
-) -> Result<DieselSqlitePool, DieselSqliteError> {
-    let manager = AsyncDieselConnectionManager::<DieselSqliteRawConnection>::new(url);
-    DieselPool::builder(manager)
-        .max_size(max_connections)
-        .build()
-        .map_err(|error| DieselSqliteError::Pool(error.to_string()))
-}
-
-/// Creates a single-connection in-memory SQLite pool.
-///
-/// # Examples
-///
-/// ```no_run
-/// use unidatabase::capabilities::RawExecutable;
-/// use unidatabase::adapters::diesel::{DieselSqliteError, in_memory_sqlite_pool};
-///
-/// # async fn demo() -> Result<(), DieselSqliteError> {
-/// let mut pool = in_memory_sqlite_pool().await?;
-/// pool.execute_raw("CREATE TABLE t (id INTEGER)").await?;
-/// # Ok(())
-/// # }
-/// ```
-pub async fn in_memory_sqlite_pool() -> Result<DieselSqlitePool, DieselSqliteError> {
-    connect_sqlite_pool(":memory:", 1).await
-}
 
 // -------------------- Backend capability registration --------------------
 
