@@ -1,17 +1,60 @@
 //! Shared SQLx execution contexts: connections, pooled connections and pools.
 
 use async_trait::async_trait;
-use sqlx::{Pool, Transaction, pool::PoolConnection};
+use sqlx::{Connection, Pool, Transaction, pool::PoolConnection};
 use uniquery::node::{OperationNode, query::SelectQueryNode};
 
 use crate::{
     Adapter, Backend, Dialect, DynamicRow, Poolable, Transactionable,
     adapters::common::{AdapterRunner, ExecOutcome},
-    capabilities::RawExecutable,
+    capabilities::{Migration, Migrationable, RawExecutable},
     contexts::TransactionFuture,
 };
 
 use super::{error::SqlxError, execution::SqlxBackend};
+
+const MIGRATIONS_TABLE: &str = "__unidatabase_migrations";
+
+async fn migration_ids_on<DB>(connection: &mut DB::Connection) -> Result<Vec<String>, SqlxError>
+where
+    DB: SqlxBackend,
+{
+    DB::raw_query(
+        connection,
+        &format!("CREATE TABLE IF NOT EXISTS {MIGRATIONS_TABLE} (id VARCHAR(255) PRIMARY KEY)"),
+    )
+    .await?;
+    DB::migration_ids(connection).await
+}
+
+async fn migration_sql_on<DB>(
+    connection: &mut DB::Connection,
+    migration: &Migration,
+    rollback: bool,
+) -> Result<(), SqlxError>
+where
+    DB: SqlxBackend,
+    DB::Connection: Connection<Database = DB>,
+{
+    let mut transaction = connection.begin().await?;
+    let body = if rollback {
+        migration.down.as_deref().unwrap_or("")
+    } else {
+        &migration.up
+    };
+    for statement in body.split(';').map(str::trim).filter(|sql| !sql.is_empty()) {
+        DB::raw_query(&mut *transaction, statement).await?;
+    }
+    let id = migration.id.replace('\'', "''");
+    let tracking = if rollback {
+        format!("DELETE FROM {MIGRATIONS_TABLE} WHERE id = '{id}'")
+    } else {
+        format!("INSERT INTO {MIGRATIONS_TABLE} (id) VALUES ('{id}')")
+    };
+    DB::raw_query(&mut *transaction, &tracking).await?;
+    transaction.commit().await?;
+    Ok(())
+}
 
 // -------------------- Backend identity --------------------
 
@@ -58,6 +101,32 @@ impl<DB: SqlxBackend> RawExecutable for PoolConnection<DB> {
     }
 }
 
+#[async_trait]
+impl<DB> Migrationable for PoolConnection<DB>
+where
+    DB: SqlxBackend,
+    DB::Connection: Connection<Database = DB>,
+{
+    type Error = SqlxError;
+
+    async fn applied_migrations(&mut self) -> Result<Vec<String>, Self::Error> {
+        migration_ids_on::<DB>(&mut **self).await
+    }
+
+    async fn apply_migration(&mut self, migration: &Migration) -> Result<(), Self::Error> {
+        migration_ids_on::<DB>(&mut **self).await?;
+        migration_sql_on::<DB>(&mut **self, migration, false).await
+    }
+
+    async fn rollback_migration(&mut self, migration: &Migration) -> Result<(), Self::Error> {
+        if migration.down.is_none() {
+            return Ok(());
+        }
+        migration_ids_on::<DB>(&mut **self).await?;
+        migration_sql_on::<DB>(&mut **self, migration, true).await
+    }
+}
+
 // -------------------- Transaction: Transaction<'_, DB> --------------------
 
 #[async_trait]
@@ -83,6 +152,32 @@ impl<DB: SqlxBackend> RawExecutable for Transaction<'_, DB> {
 
     async fn execute_raw(&mut self, sql: &str) -> Result<u64, Self::Error> {
         DB::raw_query(&mut **self, sql).await
+    }
+}
+
+#[async_trait]
+impl<DB> Migrationable for Transaction<'_, DB>
+where
+    DB: SqlxBackend,
+    DB::Connection: Connection<Database = DB>,
+{
+    type Error = SqlxError;
+
+    async fn applied_migrations(&mut self) -> Result<Vec<String>, Self::Error> {
+        migration_ids_on::<DB>(&mut **self).await
+    }
+
+    async fn apply_migration(&mut self, migration: &Migration) -> Result<(), Self::Error> {
+        migration_ids_on::<DB>(&mut **self).await?;
+        migration_sql_on::<DB>(&mut **self, migration, false).await
+    }
+
+    async fn rollback_migration(&mut self, migration: &Migration) -> Result<(), Self::Error> {
+        if migration.down.is_none() {
+            return Ok(());
+        }
+        migration_ids_on::<DB>(&mut **self).await?;
+        migration_sql_on::<DB>(&mut **self, migration, true).await
     }
 }
 
@@ -114,6 +209,35 @@ impl<DB: SqlxBackend> RawExecutable for Pool<DB> {
     async fn execute_raw(&mut self, sql: &str) -> Result<u64, Self::Error> {
         let mut connection = Pool::acquire(self).await?;
         DB::raw_query(&mut connection, sql).await
+    }
+}
+
+#[async_trait]
+impl<DB> Migrationable for Pool<DB>
+where
+    DB: SqlxBackend,
+    DB::Connection: Connection<Database = DB>,
+{
+    type Error = SqlxError;
+
+    async fn applied_migrations(&mut self) -> Result<Vec<String>, Self::Error> {
+        let mut connection = Pool::acquire(self).await?;
+        migration_ids_on::<DB>(&mut connection).await
+    }
+
+    async fn apply_migration(&mut self, migration: &Migration) -> Result<(), Self::Error> {
+        let mut connection = Pool::acquire(self).await?;
+        migration_ids_on::<DB>(&mut connection).await?;
+        migration_sql_on::<DB>(&mut connection, migration, false).await
+    }
+
+    async fn rollback_migration(&mut self, migration: &Migration) -> Result<(), Self::Error> {
+        if migration.down.is_none() {
+            return Ok(());
+        }
+        let mut connection = Pool::acquire(self).await?;
+        migration_ids_on::<DB>(&mut connection).await?;
+        migration_sql_on::<DB>(&mut connection, migration, true).await
     }
 }
 

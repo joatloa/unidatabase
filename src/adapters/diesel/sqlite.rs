@@ -14,7 +14,7 @@ use uniquery::{
 
 use super::common::{
     DieselBackend, DieselError, DieselValueDecode, execute_generic, execute_raw_generic,
-    search_generic,
+    migration_ids_generic, search_generic,
 };
 use crate::{Backend, DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
 
@@ -34,7 +34,6 @@ pub type DieselSqlitePool = DieselPool<DieselSqliteRawConnection>;
 /// A connection checked out of a [`DieselSqlitePool`]; returned to the pool
 /// when dropped.
 pub type DieselSqliteConnection = DieselObject<DieselSqliteRawConnection>;
-
 
 impl Backend for DieselSqliteRawConnection {
     const ADAPTER: crate::Adapter = crate::Adapter::Diesel;
@@ -83,6 +82,10 @@ impl DieselBackend for DieselSqliteRawConnection {
 
     async fn raw_query(&mut self, sql: &str) -> Result<u64, DieselError> {
         execute_raw_generic::<Self>(self, sql).await
+    }
+
+    async fn migration_ids(&mut self) -> Result<Vec<String>, DieselError> {
+        migration_ids_generic(self).await
     }
 }
 

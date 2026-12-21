@@ -158,6 +158,14 @@ impl SqlxBackend for Postgres {
     }
 
     async fn raw_query(connection: &mut Self::Connection, sql: &str) -> Result<u64, SqlxError> {
-        raw_on::<Postgres>(connection, sql).await
+        raw_on::<Self>(connection, sql).await
+    }
+
+    async fn migration_ids(connection: &mut Self::Connection) -> Result<Vec<String>, SqlxError> {
+        Ok(sqlx::query_scalar::<Postgres, String>(
+            "SELECT id FROM __unidatabase_migrations ORDER BY id",
+        )
+        .fetch_all(connection)
+        .await?)
     }
 }

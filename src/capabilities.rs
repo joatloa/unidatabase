@@ -16,6 +16,100 @@ use uniquery::node::schema::{
 
 use crate::{DatabaseRow, DeleteResult, InsertResult, MergeResult, UpdateResult};
 
+// -------------------- Migrations --------------------
+
+/// A backend-agnostic SQL migration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Migration {
+    /// Stable, ordered identifier (for example `0001_create_users`).
+    pub id: String,
+    /// SQL to apply this migration.
+    pub up: String,
+    /// SQL to reverse this migration, when supported.
+    pub down: Option<String>,
+}
+
+impl Migration {
+    /// Creates a migration with optional rollback SQL.
+    pub fn new(
+        id: impl Into<String>,
+        up: impl Into<String>,
+        down: Option<impl Into<String>>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            up: up.into(),
+            down: down.map(Into::into),
+        }
+    }
+}
+
+/// A database execution context that can manage ordered SQL migrations.
+#[async_trait]
+pub trait Migrationable: Send {
+    /// Error returned by the execution context.
+    type Error: std::error::Error + Send + Sync + 'static;
+    /// Returns identifiers recorded as applied.
+    async fn applied_migrations(&mut self) -> Result<Vec<String>, Self::Error>;
+    /// Applies a migration and records it atomically.
+    async fn apply_migration(&mut self, migration: &Migration) -> Result<(), Self::Error>;
+    /// Rolls back a migration with down SQL and removes its tracking record.
+    async fn rollback_migration(&mut self, migration: &Migration) -> Result<(), Self::Error>;
+}
+
+/// Applies and rolls back a collection of ordered migrations.
+pub struct Migrator {
+    migrations: Vec<Migration>,
+}
+
+impl Migrator {
+    /// Creates a migrator and validates unique, non-empty migration ids.
+    pub fn new(migrations: Vec<Migration>) -> Result<Self, &'static str> {
+        let mut ids = std::collections::HashSet::new();
+        if migrations
+            .iter()
+            .any(|m| m.id.trim().is_empty() || !ids.insert(m.id.clone()))
+        {
+            return Err("migration identifiers must be non-empty and unique");
+        }
+        Ok(Self { migrations })
+    }
+
+    /// Lists migrations not yet recorded by the database, in definition order.
+    pub async fn pending<D: Migrationable>(&self, db: &mut D) -> Result<Vec<Migration>, D::Error> {
+        let applied = db.applied_migrations().await?;
+        Ok(self
+            .migrations
+            .iter()
+            .filter(|m| !applied.contains(&m.id))
+            .cloned()
+            .collect())
+    }
+
+    /// Applies all pending migrations in definition order.
+    pub async fn run<D: Migrationable>(&self, db: &mut D) -> Result<(), D::Error> {
+        for migration in self.pending(db).await? {
+            db.apply_migration(&migration).await?;
+        }
+        Ok(())
+    }
+
+    /// Rolls back the latest applied migration when it has down SQL.
+    pub async fn rollback<D: Migrationable>(&self, db: &mut D) -> Result<Option<String>, D::Error> {
+        let applied = db.applied_migrations().await?;
+        if let Some(migration) = self
+            .migrations
+            .iter()
+            .rev()
+            .find(|m| applied.contains(&m.id) && m.down.is_some())
+        {
+            db.rollback_migration(migration).await?;
+            return Ok(Some(migration.id.clone()));
+        }
+        Ok(None)
+    }
+}
+
 // -------------------- Raw SQL --------------------
 
 /// Executes an arbitrary SQL string, typically for backend-specific setup or

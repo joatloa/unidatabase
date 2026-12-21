@@ -53,6 +53,9 @@ pub(crate) trait SqlxBackend: Database + Sync {
 
     /// Runs a raw SQL statement on an acquired connection.
     async fn raw_query(connection: &mut Self::Connection, sql: &str) -> Result<u64, SqlxError>;
+
+    /// Loads identifiers from the migration tracking table.
+    async fn migration_ids(connection: &mut Self::Connection) -> Result<Vec<String>, SqlxError>;
 }
 
 /// Compiles and runs a `SELECT` through SQLx for a backend satisfying the
@@ -142,7 +145,7 @@ where
     })
 }
 
-/// Runs raw SQL through SQLx and returns the affected row count.
+/// Runs a raw SQL statement through SQLx and returns the affected row count.
 pub(crate) async fn raw_on<DB>(connection: &mut DB::Connection, sql: &str) -> Result<u64, SqlxError>
 where
     DB: SqlxBackend,

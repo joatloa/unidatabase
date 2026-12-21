@@ -2,6 +2,7 @@
 
 use async_trait::async_trait;
 use diesel::{
+    QueryableByName,
     backend::Backend,
     deserialize::{self, FromSqlRow},
     query_builder::{BoxedSqlQuery, Query, QueryFragment, QueryId, SqlQuery},
@@ -9,7 +10,7 @@ use diesel::{
     sql_types::{BigInt, Binary, Bool, Double, HasSqlType, Text, Untyped},
 };
 use diesel_async::{
-    AsyncConnectionCore, RunQueryDsl,
+    AsyncConnection, AsyncConnectionCore, RunQueryDsl,
     methods::{ExecuteDsl, LoadQuery},
 };
 use diesel_dynamic_schema::dynamic_value::{Any, DynamicRow as DieselDynamicRow, NamedField};
@@ -27,6 +28,26 @@ use super::error::DieselError;
 
 /// Diesel dynamic row with nullable named fields.
 pub(crate) type RawDynamicRow = DieselDynamicRow<NamedField<Option<DatabaseValue>>>;
+
+#[derive(QueryableByName)]
+pub(crate) struct MigrationIdRow {
+    #[diesel(sql_type = Text)]
+    id: String,
+}
+
+pub(crate) async fn migration_ids_generic<C>(connection: &mut C) -> Result<Vec<String>, DieselError>
+where
+    C: AsyncConnectionCore + Send,
+    C::Backend: Backend + 'static,
+    SqlQuery: QueryFragment<C::Backend> + QueryId + Send,
+    for<'q> SqlQuery: LoadQuery<'q, C, MigrationIdRow>,
+{
+    let rows: Vec<MigrationIdRow> =
+        diesel::sql_query("SELECT id FROM __unidatabase_migrations ORDER BY id")
+            .load(connection)
+            .await?;
+    Ok(rows.into_iter().map(|row| row.id).collect())
+}
 
 /// Converts a Diesel dynamic row into an owned Unidatabase row.
 pub(crate) fn map_row(row: RawDynamicRow) -> DynamicRow {
@@ -204,7 +225,9 @@ impl<DB: DieselValueDecode> diesel::deserialize::FromSql<Any, DB> for DatabaseVa
 
 /// Backend-specific behavior shared by Diesel connection types.
 #[async_trait]
-pub(crate) trait DieselBackend: AsyncConnectionCore + Send + Sized {
+pub(crate) trait DieselBackend:
+    AsyncConnection + AsyncConnectionCore + Send + Sized
+{
     /// Uniquery dialect used to compile operations for this backend.
     type Compiler: SqlCompiler + Default;
     const DIALECT: Dialect;
@@ -222,4 +245,6 @@ pub(crate) trait DieselBackend: AsyncConnectionCore + Send + Sized {
     ) -> Result<ExecOutcome, DieselError>;
     /// Runs a raw SQL statement on this connection.
     async fn raw_query(&mut self, sql: &str) -> Result<u64, DieselError>;
+    /// Reads the migration identifiers from the tracking table.
+    async fn migration_ids(&mut self) -> Result<Vec<String>, DieselError>;
 }

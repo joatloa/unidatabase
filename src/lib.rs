@@ -65,6 +65,7 @@ pub mod data;
 pub mod error;
 
 pub use backend::{Adapter, Backend, Dialect};
+pub use capabilities::{Migration, Migrationable, Migrator};
 pub use contexts::{Poolable, Transactionable};
 pub use data::{
     ColumnInfo, DatabaseRow, DatabaseValue, DeleteResult, DynamicRow, InsertResult, MergeResult,
