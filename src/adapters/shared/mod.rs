@@ -2,23 +2,21 @@
 //! capability implementations, migrations, compilation and parameters.
 
 mod capabilities;
-mod compilation;
-mod context;
+mod driver;
 mod error;
 mod migration;
-mod parameters;
+mod statement;
 
-pub(crate) use compilation::compile_dialect;
 #[cfg(any(
     feature = "sqlx-postgres",
     feature = "sqlx-mysql",
     feature = "diesel-postgres",
     feature = "diesel-mysql"
 ))]
-pub(crate) use context::SupportsSchemas;
-pub(crate) use context::{Driver, ExecOutcome, ExecutionContext};
+pub(crate) use driver::SupportsSchemas;
+pub(crate) use driver::{Driver, ExecOutcome, ExecutionContext};
 #[cfg(any(feature = "sqlx-postgres", feature = "diesel-postgres"))]
-pub(crate) use context::{SupportsMaterializedViews, SupportsMerge, SupportsTypes};
+pub(crate) use driver::{SupportsMaterializedViews, SupportsMerge, SupportsTypes};
 pub(crate) use error::AdapterError;
 pub(crate) use migration::SELECT_MIGRATION_IDS;
-pub(crate) use parameters::{DatabaseParam, database_params};
+pub(crate) use statement::{DatabaseParam, compile_dialect, database_params};

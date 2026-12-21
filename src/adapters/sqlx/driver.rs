@@ -13,7 +13,7 @@ use uniquery::compiler::SqlCompiler;
 
 use crate::{
     Adapter, ColumnInfo, DatabaseValue, Dialect, DynamicRow,
-    adapters::common::{DatabaseParam, Driver, ExecOutcome, compile_dialect, database_params},
+    adapters::shared::{DatabaseParam, Driver, ExecOutcome, compile_dialect, database_params},
 };
 
 use super::error::SqlxError;

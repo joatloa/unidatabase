@@ -12,10 +12,13 @@ use uniquery::{
     node::{OperationNode, query::SelectQueryNode},
 };
 
-use super::common::{SqlxBackend, SqlxDriver, SqlxError, execute_on, raw_on, search_on};
+use super::{
+    driver::{SqlxBackend, SqlxDriver, execute_on, raw_on, search_on},
+    error::SqlxError,
+};
 use crate::{
     DatabaseValue, DynamicRow,
-    adapters::common::{
+    adapters::shared::{
         ExecOutcome, SELECT_MIGRATION_IDS, SupportsMaterializedViews, SupportsMerge,
         SupportsSchemas, SupportsTypes,
     },

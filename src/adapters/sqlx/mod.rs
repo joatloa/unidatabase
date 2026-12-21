@@ -3,7 +3,9 @@
 //! Each backend is enabled by its own Cargo feature (`sqlx-sqlite`,
 //! `sqlx-postgres`, `sqlx-mysql`).
 
-mod common;
+mod contexts;
+mod driver;
+mod error;
 
 #[cfg(feature = "sqlx-mysql")]
 pub mod mysql;
@@ -12,7 +14,7 @@ pub mod postgres;
 #[cfg(feature = "sqlx-sqlite")]
 pub mod sqlite;
 
-pub use common::SqlxError;
+pub use error::SqlxError;
 
 #[cfg(feature = "sqlx-mysql")]
 pub use mysql::{SqlxMySqlConnection, SqlxMySqlError, SqlxMySqlPool, SqlxMySqlTransaction};

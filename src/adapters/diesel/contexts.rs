@@ -8,13 +8,13 @@ use diesel_async::pooled_connection::{
 };
 
 use crate::{
-    Backend, Poolable, Transactionable, adapters::common::ExecutionContext,
+    Backend, Poolable, Transactionable, adapters::shared::ExecutionContext,
     contexts::TransactionFuture,
 };
 
 use super::{
+    driver::{DieselBackend, DieselDriver},
     error::DieselError,
-    execution::{DieselBackend, DieselDriver},
 };
 
 // The `where` clauses below restate what `diesel-async` requires to pool a

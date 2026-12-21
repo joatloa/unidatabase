@@ -4,12 +4,12 @@ use async_trait::async_trait;
 use sqlx::{Pool, Transaction, pool::PoolConnection};
 
 use crate::{
-    Poolable, Transactionable, adapters::common::ExecutionContext, contexts::TransactionFuture,
+    Poolable, Transactionable, adapters::shared::ExecutionContext, contexts::TransactionFuture,
 };
 
 use super::{
+    driver::{SqlxBackend, SqlxDriver},
     error::SqlxError,
-    execution::{SqlxBackend, SqlxDriver},
 };
 
 #[async_trait]

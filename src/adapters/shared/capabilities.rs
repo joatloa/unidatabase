@@ -25,7 +25,7 @@ use crate::{
 };
 
 use super::{
-    context::{
+    driver::{
         ContextError, Driver, ExecOutcome, ExecutionContext, SupportsMaterializedViews,
         SupportsMerge, SupportsSchemas, SupportsTypes,
     },

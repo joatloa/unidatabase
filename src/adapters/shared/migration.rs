@@ -5,7 +5,7 @@ use async_trait::async_trait;
 
 use crate::capabilities::{Migration, Migrationable};
 
-use super::context::{ContextError, Driver, ExecutionContext};
+use super::driver::{ContextError, Driver, ExecutionContext};
 
 const CREATE_TABLE: &str =
     "CREATE TABLE IF NOT EXISTS __unidatabase_migrations (id VARCHAR(255) PRIMARY KEY)";

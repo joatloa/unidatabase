@@ -23,7 +23,7 @@ use uniquery::{
 
 use crate::{
     Adapter, DatabaseValue, Dialect, DynamicRow,
-    adapters::common::{
+    adapters::shared::{
         DatabaseParam, Driver, ExecOutcome, SELECT_MIGRATION_IDS, compile_dialect, database_params,
     },
 };

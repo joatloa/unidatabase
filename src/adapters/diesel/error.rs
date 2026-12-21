@@ -2,7 +2,7 @@
 
 use uniquery::compiler::CompileError;
 
-use crate::{ErrorKind, adapters::common::AdapterError};
+use crate::{ErrorKind, adapters::shared::AdapterError};
 
 /// Errors returned by the Diesel Async adapters.
 #[derive(Debug, thiserror::Error)]

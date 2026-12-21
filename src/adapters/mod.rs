@@ -12,7 +12,7 @@
     feature = "diesel-postgres",
     feature = "diesel-mysql"
 ))]
-pub(crate) mod common;
+pub(crate) mod shared;
 
 /// Adapters built on [SQLx](https://docs.rs/sqlx).
 ///

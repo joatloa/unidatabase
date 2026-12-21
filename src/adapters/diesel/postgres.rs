@@ -13,13 +13,16 @@ use uniquery::{
     node::{OperationNode, query::SelectQueryNode},
 };
 
-use super::common::{
-    DieselBackend, DieselDriver, DieselError, DieselValueDecode, execute_generic,
-    execute_raw_generic, migration_ids_generic, search_generic,
+use super::{
+    driver::{
+        DieselBackend, DieselDriver, DieselValueDecode, execute_generic, execute_raw_generic,
+        migration_ids_generic, search_generic,
+    },
+    error::DieselError,
 };
 use crate::{
     DatabaseValue, DynamicRow,
-    adapters::common::{
+    adapters::shared::{
         ExecOutcome, SupportsMaterializedViews, SupportsMerge, SupportsSchemas, SupportsTypes,
     },
 };
