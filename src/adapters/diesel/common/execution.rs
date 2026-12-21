@@ -1,5 +1,7 @@
 //! Shared Diesel Async query execution, backend behavior and row mapping.
 
+use std::marker::PhantomData;
+
 use async_trait::async_trait;
 use diesel::{
     QueryableByName,
@@ -20,8 +22,10 @@ use uniquery::{
 };
 
 use crate::{
-    DatabaseValue, Dialect, DynamicRow,
-    adapters::common::{DatabaseParam, ExecOutcome, compile_dialect, database_params},
+    Adapter, DatabaseValue, Dialect, DynamicRow,
+    adapters::common::{
+        DatabaseParam, Driver, ExecOutcome, SELECT_MIGRATION_IDS, compile_dialect, database_params,
+    },
 };
 
 use super::error::DieselError;
@@ -42,10 +46,9 @@ where
     SqlQuery: QueryFragment<C::Backend> + QueryId + Send,
     for<'q> SqlQuery: LoadQuery<'q, C, MigrationIdRow>,
 {
-    let rows: Vec<MigrationIdRow> =
-        diesel::sql_query("SELECT id FROM __unidatabase_migrations ORDER BY id")
-            .load(connection)
-            .await?;
+    let rows: Vec<MigrationIdRow> = diesel::sql_query(SELECT_MIGRATION_IDS)
+        .load(connection)
+        .await?;
     Ok(rows.into_iter().map(|row| row.id).collect())
 }
 
@@ -64,6 +67,43 @@ pub(crate) fn map_row(row: RawDynamicRow) -> DynamicRow {
     }
 
     DynamicRow::new(columns, values)
+}
+
+/// Boxes `sql` and binds validated parameters to it, in order.
+fn bind_all<DB, NullSql, Null>(
+    sql: String,
+    params: Vec<DatabaseParam>,
+    null: impl Fn() -> Null,
+) -> BoxedSqlQuery<'static, DB, SqlQuery>
+where
+    DB: Backend
+        + 'static
+        + HasSqlType<NullSql>
+        + HasSqlType<Bool>
+        + HasSqlType<BigInt>
+        + HasSqlType<Double>
+        + HasSqlType<Text>
+        + HasSqlType<Binary>,
+    NullSql: diesel::sql_types::SqlType + Send + 'static,
+    Null: ToSql<NullSql, DB> + Send + 'static,
+    bool: ToSql<Bool, DB> + Send + 'static,
+    i64: ToSql<BigInt, DB> + Send + 'static,
+    f64: ToSql<Double, DB> + Send + 'static,
+    String: ToSql<Text, DB> + Send + 'static,
+    Vec<u8>: ToSql<Binary, DB> + Send + 'static,
+{
+    let mut query: BoxedSqlQuery<'static, DB, SqlQuery> = diesel::sql_query(sql).into_boxed::<DB>();
+    for param in params {
+        query = match param {
+            DatabaseParam::Null => query.bind::<NullSql, Null>(null()),
+            DatabaseParam::Bool(value) => query.bind::<Bool, bool>(value),
+            DatabaseParam::Int(value) => query.bind::<BigInt, i64>(value),
+            DatabaseParam::Float(value) => query.bind::<Double, f64>(value),
+            DatabaseParam::String(value) => query.bind::<Text, String>(value),
+            DatabaseParam::Bytes(value) => query.bind::<Binary, Vec<u8>>(value),
+        };
+    }
+    query
 }
 
 /// Compiles and runs a `SELECT` through Diesel Async over a generic connection.
@@ -96,18 +136,7 @@ where
 {
     let compiled = compile_dialect::<D, DieselError>(node)?;
     let params = database_params::<DieselError>(compiled.parameters)?;
-    let mut query: BoxedSqlQuery<'static, C::Backend, SqlQuery> =
-        diesel::sql_query(compiled.sql).into_boxed::<C::Backend>();
-    for param in params {
-        query = match param {
-            DatabaseParam::Null => query.bind::<NullSql, Null>(null()),
-            DatabaseParam::Bool(value) => query.bind::<Bool, bool>(value),
-            DatabaseParam::Int(value) => query.bind::<BigInt, i64>(value),
-            DatabaseParam::Float(value) => query.bind::<Double, f64>(value),
-            DatabaseParam::String(value) => query.bind::<Text, String>(value),
-            DatabaseParam::Bytes(value) => query.bind::<Binary, Vec<u8>>(value),
-        };
-    }
+    let query = bind_all::<C::Backend, NullSql, Null>(compiled.sql, params, null);
     let rows: Vec<RawDynamicRow> = query.load(connection).await?;
     Ok(rows.into_iter().map(map_row).collect())
 }
@@ -172,18 +201,7 @@ where
 {
     let compiled = compile_dialect::<D, DieselError>(node)?;
     let params = database_params::<DieselError>(compiled.parameters)?;
-    let mut query: BoxedSqlQuery<'static, C::Backend, SqlQuery> =
-        diesel::sql_query(compiled.sql).into_boxed::<C::Backend>();
-    for param in params {
-        query = match param {
-            DatabaseParam::Null => query.bind::<NullSql, Null>(null()),
-            DatabaseParam::Bool(value) => query.bind::<Bool, bool>(value),
-            DatabaseParam::Int(value) => query.bind::<BigInt, i64>(value),
-            DatabaseParam::Float(value) => query.bind::<Double, f64>(value),
-            DatabaseParam::String(value) => query.bind::<Text, String>(value),
-            DatabaseParam::Bytes(value) => query.bind::<Binary, Vec<u8>>(value),
-        };
-    }
+    let query = bind_all::<C::Backend, NullSql, Null>(compiled.sql, params, null);
 
     let rows_affected = query.execute(connection).await? as u64;
     let last_insert_id = if want_insert_id && rows_affected > 0 {
@@ -226,7 +244,7 @@ impl<DB: DieselValueDecode> diesel::deserialize::FromSql<Any, DB> for DatabaseVa
 /// Backend-specific behavior shared by Diesel connection types.
 #[async_trait]
 pub(crate) trait DieselBackend:
-    AsyncConnection + AsyncConnectionCore + Send + Sized
+    AsyncConnection + AsyncConnectionCore + Send + Sized + 'static
 {
     /// Uniquery dialect used to compile operations for this backend.
     type Compiler: SqlCompiler + Default;
@@ -247,4 +265,53 @@ pub(crate) trait DieselBackend:
     async fn raw_query(&mut self, sql: &str) -> Result<u64, DieselError>;
     /// Reads the migration identifiers from the tracking table.
     async fn migration_ids(&mut self) -> Result<Vec<String>, DieselError>;
+}
+
+/// [`Driver`] for any Diesel Async connection.
+pub struct DieselDriver<C>(PhantomData<C>);
+
+#[async_trait]
+impl<C: DieselBackend> Driver for DieselDriver<C> {
+    type Connection = C;
+    type Error = DieselError;
+
+    const ADAPTER: Adapter = Adapter::Diesel;
+    const DIALECT: Dialect = C::DIALECT;
+
+    async fn search(
+        connection: &mut C,
+        node: SelectQueryNode,
+    ) -> Result<Vec<DynamicRow>, DieselError> {
+        connection.search_query(node).await
+    }
+
+    async fn execute(
+        connection: &mut C,
+        node: OperationNode,
+        want_insert_id: bool,
+    ) -> Result<ExecOutcome, DieselError> {
+        connection.execute_query(node, want_insert_id).await
+    }
+
+    async fn execute_raw(connection: &mut C, sql: &str) -> Result<u64, DieselError> {
+        connection.raw_query(sql).await
+    }
+
+    async fn migration_ids(connection: &mut C) -> Result<Vec<String>, DieselError> {
+        connection.migration_ids().await
+    }
+
+    async fn run_migration(
+        connection: &mut C,
+        body: &str,
+        tracking: &str,
+    ) -> Result<(), DieselError> {
+        connection
+            .transaction::<_, DieselError, _>(async |transaction| {
+                diesel_async::SimpleAsyncConnection::batch_execute(transaction, body).await?;
+                transaction.raw_query(tracking).await?;
+                Ok(())
+            })
+            .await
+    }
 }

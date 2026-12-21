@@ -14,10 +14,15 @@ use uniquery::{
 };
 
 use super::common::{
-    DieselBackend, DieselError, DieselValueDecode, execute_generic, execute_raw_generic,
-    migration_ids_generic, search_generic,
+    DieselBackend, DieselDriver, DieselError, DieselValueDecode, execute_generic,
+    execute_raw_generic, migration_ids_generic, search_generic,
 };
-use crate::{Backend, DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
+use crate::{
+    DatabaseValue, DynamicRow,
+    adapters::common::{
+        ExecOutcome, SupportsMaterializedViews, SupportsMerge, SupportsSchemas, SupportsTypes,
+    },
+};
 
 /// Errors returned by the Diesel PostgreSQL adapter.
 ///
@@ -33,22 +38,6 @@ pub type DieselPostgresPool = DieselPool<DieselPostgresRawConnection>;
 /// A connection checked out of a [`DieselPostgresPool`]; returned to the pool
 /// when dropped.
 pub type DieselPostgresConnection = DieselObject<DieselPostgresRawConnection>;
-
-impl Backend for DieselPostgresRawConnection {
-    const ADAPTER: crate::Adapter = crate::Adapter::Diesel;
-    const DIALECT: crate::Dialect = crate::Dialect::Postgres;
-}
-
-// -------------------- Backend capability registration --------------------
-
-crate::adapters::common::impl_adapter_capabilities!(
-    [impl] DieselPostgresConnection,
-    DieselError
-);
-crate::adapters::common::impl_adapter_capabilities!(
-    [impl] DieselPostgresPool,
-    DieselError
-);
 
 // -------------------- Backend Configuration & Capabilities --------------------
 
@@ -112,38 +101,12 @@ impl DieselBackend for DieselPostgresRawConnection {
     }
 }
 
-macro_rules! impl_postgres_extras {
-    ($ty:ty) => {
-        $crate::adapters::common::impl_server_schema_capabilities!(
-            [impl] $ty, DieselPostgresError
-        );
-        $crate::adapters::common::impl_mergeable_capability!(
-            [impl] $ty, DieselPostgresError
-        );
-        $crate::adapters::common::impl_schema_capability!(
-            [impl] $ty, DieselPostgresError,
-            TypeCreatable, create_type, CreateTypeNode
-        );
-        $crate::adapters::common::impl_schema_capability!(
-            [impl] $ty, DieselPostgresError,
-            TypeDroppable, drop_type, DropTypeNode
-        );
-        $crate::adapters::common::impl_schema_capability!(
-            [impl] $ty, DieselPostgresError,
-            TypeAlterable, alter_type, AlterTypeNode
-        );
-        $crate::adapters::common::impl_schema_capability!(
-            [impl] $ty, DieselPostgresError,
-            MaterializedViewRefreshable,
-            refresh_materialized_view,
-            RefreshMaterializedViewNode
-        );
-    };
-}
+// -------------------- Optional dialect features --------------------
 
-impl_postgres_extras!(DieselPostgresRawConnection);
-impl_postgres_extras!(DieselPostgresConnection);
-impl_postgres_extras!(DieselPostgresPool);
+impl SupportsSchemas for DieselDriver<DieselPostgresRawConnection> {}
+impl SupportsMerge for DieselDriver<DieselPostgresRawConnection> {}
+impl SupportsTypes for DieselDriver<DieselPostgresRawConnection> {}
+impl SupportsMaterializedViews for DieselDriver<DieselPostgresRawConnection> {}
 
 // -------------------- Dynamic Value Deserialization --------------------
 

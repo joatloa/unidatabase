@@ -29,21 +29,6 @@ pub struct Migration {
     pub down: Option<String>,
 }
 
-impl Migration {
-    /// Creates a migration with optional rollback SQL.
-    pub fn new(
-        id: impl Into<String>,
-        up: impl Into<String>,
-        down: Option<impl Into<String>>,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            up: up.into(),
-            down: down.map(Into::into),
-        }
-    }
-}
-
 /// A database execution context that can manage ordered SQL migrations.
 #[async_trait]
 pub trait Migrationable: Send {

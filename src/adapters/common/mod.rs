@@ -1,23 +1,24 @@
-//! Shared SQL compilation, parameter conversion and capability plumbing for adapters.
+//! Everything the adapters share: the driver and context abstractions, the
+//! capability implementations, migrations, compilation and parameters.
 
 mod capabilities;
 mod compilation;
+mod context;
 mod error;
+mod migration;
 mod parameters;
-mod runner;
 
-pub(crate) use capabilities::impl_adapter_capabilities;
-#[cfg(any(feature = "sqlx-postgres", feature = "diesel-postgres"))]
-pub(crate) use capabilities::impl_mergeable_capability;
-pub(crate) use capabilities::impl_schema_capability;
+pub(crate) use compilation::compile_dialect;
 #[cfg(any(
     feature = "sqlx-postgres",
     feature = "sqlx-mysql",
     feature = "diesel-postgres",
     feature = "diesel-mysql"
 ))]
-pub(crate) use capabilities::impl_server_schema_capabilities;
-pub(crate) use compilation::compile_dialect;
-pub(crate) use error::{AdapterError, reject_returning};
+pub(crate) use context::SupportsSchemas;
+pub(crate) use context::{Driver, ExecOutcome, ExecutionContext};
+#[cfg(any(feature = "sqlx-postgres", feature = "diesel-postgres"))]
+pub(crate) use context::{SupportsMaterializedViews, SupportsMerge, SupportsTypes};
+pub(crate) use error::AdapterError;
+pub(crate) use migration::SELECT_MIGRATION_IDS;
 pub(crate) use parameters::{DatabaseParam, database_params};
-pub(crate) use runner::{AdapterRunner, ExecOutcome};

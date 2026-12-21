@@ -1,23 +1,23 @@
 [alias]
 # SQLite tests
-test-sqlite-sqlx  = "test --features sqlx-sqlite"
+test-sqlite-sqlx   = "test --features sqlx-sqlite"
 test-sqlite-diesel = "test --features diesel-sqlite"
-test-sqlite       = "test --features sqlx-sqlite,diesel-sqlite"
+test-sqlite        = "test --features sqlx-sqlite,diesel-sqlite"
 
 # Server tests (Docker required)
-test-postgres     = "test --features sqlx-postgres,diesel-postgres --test server_adapters"
-test-mysql        = "test --features sqlx-mysql,diesel-mysql --test server_adapters"
-test-server       = "test --features sqlx-postgres,sqlx-mysql,diesel-postgres,diesel-mysql --test server_adapters"
+test-postgres = "test --features sqlx-postgres,diesel-postgres"
+test-mysql    = "test --features sqlx-mysql,diesel-mysql"
+test-server   = "test --features sqlx-postgres,sqlx-mysql,diesel-postgres,diesel-mysql"
 
 # All tests (Docker required)
-test-all          = "test --all-features"
+test-all = "test --all-features"
 
 # Documentation
-docs              = "doc --all-features --no-deps"
-docs-open         = "doc --all-features --open --no-deps"
+docs      = "doc --all-features --no-deps"
+docs-open = "doc --all-features --open --no-deps"
 
 # Examples
-run-users         = "run --example users --features sqlx-sqlite"
+run-users = "run --example users --features sqlx-sqlite"
 
-# Benchmark
-bench-sqlite      = "bench --bench sqlite --features sqlx-sqlite,diesel-sqlite"
+# Benchmarks
+bench-sqlite = "bench --bench sqlite --features sqlx-sqlite,diesel-sqlite"

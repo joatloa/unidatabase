@@ -2,11 +2,15 @@
 
 use async_trait::async_trait;
 use diesel::{
+    SqliteConnection,
     deserialize::{self, FromSql},
     sql_types::{BigInt, Binary, Double, Nullable, Text},
     sqlite::{Sqlite, SqliteType, SqliteValue},
 };
-use diesel_async::pooled_connection::deadpool::{Object as DieselObject, Pool as DieselPool};
+use diesel_async::{
+    pooled_connection::deadpool::{Object as DieselObject, Pool as DieselPool},
+    sync_connection_wrapper::SyncConnectionWrapper,
+};
 use uniquery::{
     compiler::SqliteDialect,
     node::{OperationNode, query::SelectQueryNode},
@@ -16,7 +20,7 @@ use super::common::{
     DieselBackend, DieselError, DieselValueDecode, execute_generic, execute_raw_generic,
     migration_ids_generic, search_generic,
 };
-use crate::{Backend, DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
+use crate::{DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
 
 /// Errors returned by the Diesel SQLite adapter.
 ///
@@ -27,29 +31,12 @@ pub type DieselSqliteError = DieselError;
 
 /// Diesel Async's SQLite wrapper runs synchronous SQLite work on a blocking
 /// thread. This is the backend's native connection type for this adapter.
-pub type DieselSqliteRawConnection =
-    diesel_async::sync_connection_wrapper::SyncConnectionWrapper<diesel::sqlite::SqliteConnection>;
+pub type DieselSqliteRawConnection = SyncConnectionWrapper<SqliteConnection>;
 /// The pool of [`DieselSqliteRawConnection`]s (a `deadpool` pool).
 pub type DieselSqlitePool = DieselPool<DieselSqliteRawConnection>;
 /// A connection checked out of a [`DieselSqlitePool`]; returned to the pool
 /// when dropped.
 pub type DieselSqliteConnection = DieselObject<DieselSqliteRawConnection>;
-
-impl Backend for DieselSqliteRawConnection {
-    const ADAPTER: crate::Adapter = crate::Adapter::Diesel;
-    const DIALECT: crate::Dialect = crate::Dialect::Sqlite;
-}
-
-// -------------------- Backend capability registration --------------------
-
-crate::adapters::common::impl_adapter_capabilities!(
-    [impl] DieselSqliteConnection,
-    DieselError
-);
-crate::adapters::common::impl_adapter_capabilities!(
-    [impl] DieselSqlitePool,
-    DieselError
-);
 
 #[async_trait]
 impl DieselBackend for DieselSqliteRawConnection {

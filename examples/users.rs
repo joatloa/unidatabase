@@ -33,7 +33,7 @@ where
         let insert = InsertQueryBuilder::into("users")
             .columns(["name", "age"])
             .values_row([val(name), val(age)])
-            .into_operation_node();
+            .into_inner();
 
         self.db.insert(insert).await?;
 
@@ -41,11 +41,10 @@ where
     }
 
     pub async fn find_user(&mut self, id: i64) -> Result<Option<DB::Row>, E> {
-        let select = SelectQueryBuilder::new()
+        let select = SelectQueryBuilder::from("users")
             .select_many(["id", "name", "age"])
-            .from("users")
             .where_compare(col("id"), Operator::Eq, val(id))
-            .into_operation_node();
+            .into_inner();
 
         let mut rows = self.db.search(select).await?;
 
@@ -55,7 +54,7 @@ where
     pub async fn delete_user(&mut self, id: i64) -> Result<(), E> {
         let delete = DeleteQueryBuilder::from("users")
             .where_compare(col("id"), Operator::Eq, val(id))
-            .into_operation_node();
+            .into_inner();
 
         self.db.delete(delete).await?;
 
@@ -66,7 +65,7 @@ where
         let insert = InsertQueryBuilder::into("users")
             .columns(["name", "age"])
             .values_row([val(name), val(age)])
-            .into_operation_node();
+            .into_inner();
 
         self.db
             .transaction(|transaction| {

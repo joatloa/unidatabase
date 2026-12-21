@@ -1,74 +1,52 @@
-//! Backend-neutral database capabilities for Uniquery.
+//! Backend-neutral database execution for Uniquery.
 //!
-//! Uniquery owns query construction and SQL compilation. Unidatabase owns
-//! operation capabilities, pool acquisition, transaction lifecycle, dynamic
-//! rows and values, and backend adapters.
+//! Unidatabase provides database execution capabilities, connection and
+//! transaction management, dynamic rows and values, and adapters for supported
+//! database drivers.
+//!
+//! It complements `uniquery`, which handles query construction and SQL
+//! compilation. Unidatabase takes the compiled queries and provides a
+//! backend-independent interface for executing them.
 //!
 //! # Architecture
 //!
-//! * [`capabilities`] defines small, independent traits such as
-//!   [`Searchable`](capabilities::Searchable) and
-//!   [`Insertable`](capabilities::Insertable). A backend implements only what
-//!   it supports, and application code asks for only what it needs.
-//! * [`contexts`] defines how execution contexts are obtained:
-//!   [`Poolable`] hands out connections and [`Transactionable`] runs a
-//!   callback inside a transaction.
-//! * [`data`] holds the owned, backend-neutral [`DatabaseValue`],
-//!   [`DynamicRow`] and operation result types.
-//! * [`error`] provides an optional normalized [`Error`] / [`ErrorKind`] pair.
-//! * [`adapters`] contains the feature-gated backend implementations.
-//!
-//! # Writing backend-agnostic code
-//!
-//! Because capabilities are separate traits, functions can state exactly what
-//! they require and work with a pool, a pooled connection or a transaction
-//! alike:
-//!
-//! ```
-//! use unidatabase::capabilities::RawExecutable;
-//!
-//! /// Needs nothing but the ability to run raw SQL.
-//! async fn enable_foreign_keys<C: RawExecutable>(db: &mut C) -> Result<(), C::Error> {
-//!     db.execute_raw("PRAGMA foreign_keys = ON").await?;
-//!     Ok(())
-//! }
-//! ```
-//!
-//! # Backend identity
-//!
-//! Capabilities intentionally do not identify a driver or dialect. When a
-//! library needs that information, it can add a [`Backend`] bound:
-//!
-//! ```
-//! use unidatabase::Backend;
-//!
-//! fn inspect<DB: Backend>() -> (unidatabase::Adapter, unidatabase::Dialect) {
-//!     (DB::ADAPTER, DB::DIALECT)
-//! }
-//! ```
-//!
-//! Bundled pools, acquired connections and transaction contexts report the same
-//! identity.
+//! * [`interface`] defines the traits for database capabilities, execution
+//!   contexts and backend identity.
+//! * [`data`] contains backend-neutral values, dynamic rows and operation
+//!   results.
+//! * [`error`] provides normalized database error types.
+//! * [`adapters`] contains the feature-gated implementations for supported
+//!   database drivers.
 //!
 //! # Features
 //!
 //! Adapters are enabled independently through Cargo features for SQLx and
-//! Diesel Async with SQLite, PostgreSQL and MySQL.
+//! Diesel Async, with support for SQLite, PostgreSQL and MySQL.
+//!
+//! # Example
+//!
+//! Application code can depend on capabilities rather than a concrete
+//! database adapter:
+//!
+//! ```
+//! use unidatabase::interface::capabilities::RawExecutable;
+//!
+//! async fn run_raw_query<C: RawExecutable>(
+//!     db: &mut C,
+//!     sql: &str,
+//! ) -> Result<(), C::Error> {
+//!     db.execute_raw(sql).await?;
+//!     Ok(())
+//! }
+//! ```
 
 #![deny(missing_docs)]
 
 pub mod adapters;
-pub mod backend;
-pub mod capabilities;
-pub mod contexts;
 pub mod data;
 pub mod error;
+pub mod interface;
 
-pub use backend::{Adapter, Backend, Dialect};
-pub use capabilities::{Migration, Migrationable, Migrator};
-pub use contexts::{Poolable, Transactionable};
-pub use data::{
-    ColumnInfo, DatabaseRow, DatabaseValue, DeleteResult, DynamicRow, InsertResult, MergeResult,
-    UpdateResult,
-};
-pub use error::{Error, ErrorKind};
+pub use data::*;
+pub use error::*;
+pub use interface::*;

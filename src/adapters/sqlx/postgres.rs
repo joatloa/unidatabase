@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use sqlx::{
-    Column, Database, Encode, Row, Type, TypeInfo, ValueRef,
+    Column, Database, Encode, Row, Type, TypeInfo,
     encode::IsNull,
     pool::PoolConnection,
     postgres::{PgTypeInfo, Postgres},
@@ -12,8 +12,14 @@ use uniquery::{
     node::{OperationNode, query::SelectQueryNode},
 };
 
-use super::common::{SqlxBackend, SqlxError, execute_on, raw_on, search_on};
-use crate::{ColumnInfo, DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
+use super::common::{SqlxBackend, SqlxDriver, SqlxError, execute_on, raw_on, search_on};
+use crate::{
+    DatabaseValue, DynamicRow,
+    adapters::common::{
+        ExecOutcome, SELECT_MIGRATION_IDS, SupportsMaterializedViews, SupportsMerge,
+        SupportsSchemas, SupportsTypes,
+    },
+};
 
 /// SQLx value bound as PostgreSQL's untyped `unknown` NULL.
 #[derive(Debug, Clone, Copy)]
@@ -47,40 +53,12 @@ pub type SqlxPostgresTransaction<'a> = sqlx::Transaction<'a, Postgres>;
 /// Errors returned by the SQLx PostgreSQL adapter.
 pub type SqlxPostgresError = SqlxError;
 
-// -------------------- Backend capability registration --------------------
+// -------------------- Optional dialect features --------------------
 
-macro_rules! impl_postgres_capabilities {
-    ([$($impl:tt)*] $ty:ty) => {
-        crate::adapters::common::impl_server_schema_capabilities!(
-            [$($impl)*] $ty, SqlxError
-        );
-        crate::adapters::common::impl_mergeable_capability!(
-            [$($impl)*] $ty, SqlxError
-        );
-        crate::adapters::common::impl_schema_capability!(
-            [$($impl)*] $ty, SqlxError,
-            TypeCreatable, create_type, CreateTypeNode
-        );
-        crate::adapters::common::impl_schema_capability!(
-            [$($impl)*] $ty, SqlxError,
-            TypeDroppable, drop_type, DropTypeNode
-        );
-        crate::adapters::common::impl_schema_capability!(
-            [$($impl)*] $ty, SqlxError,
-            TypeAlterable, alter_type, AlterTypeNode
-        );
-        crate::adapters::common::impl_schema_capability!(
-            [$($impl)*] $ty, SqlxError,
-            MaterializedViewRefreshable,
-            refresh_materialized_view,
-            RefreshMaterializedViewNode
-        );
-    };
-}
-
-impl_postgres_capabilities!([impl] ::sqlx::Pool<::sqlx::Postgres>);
-impl_postgres_capabilities!([impl] ::sqlx::pool::PoolConnection<::sqlx::Postgres>);
-impl_postgres_capabilities!([impl<'a>] ::sqlx::Transaction<'a, ::sqlx::Postgres>);
+impl SupportsSchemas for SqlxDriver<Postgres> {}
+impl SupportsMerge for SqlxDriver<Postgres> {}
+impl SupportsTypes for SqlxDriver<Postgres> {}
+impl SupportsMaterializedViews for SqlxDriver<Postgres> {}
 
 #[async_trait]
 impl SqlxBackend for Postgres {
@@ -92,46 +70,27 @@ impl SqlxBackend for Postgres {
         PgNull
     }
 
-    fn decode(row: Self::Row) -> Result<DynamicRow, SqlxError> {
-        let mut columns = Vec::with_capacity(row.len());
-        let mut values = Vec::with_capacity(row.len());
-
-        for (index, column) in row.columns().iter().enumerate() {
-            columns.push(ColumnInfo {
-                name: column.name().to_owned(),
-                type_name: Some(column.type_info().name().to_owned()),
-                nullable: None,
-            });
-
-            let raw = row.try_get_raw(index)?;
-            if raw.is_null() {
-                values.push(DatabaseValue::Null);
-                continue;
+    fn decode_value(row: &Self::Row, index: usize) -> Result<DatabaseValue, SqlxError> {
+        let column = &row.columns()[index];
+        let value = match column.type_info().name().to_ascii_uppercase().as_str() {
+            "BOOL" => DatabaseValue::Bool(row.try_get(index)?),
+            "INT2" => DatabaseValue::Int(i64::from(row.try_get::<i16, _>(index)?)),
+            "INT4" => DatabaseValue::Int(i64::from(row.try_get::<i32, _>(index)?)),
+            "INT8" => DatabaseValue::Int(row.try_get(index)?),
+            "FLOAT4" => DatabaseValue::Float(f64::from(row.try_get::<f32, _>(index)?)),
+            "FLOAT8" => DatabaseValue::Float(row.try_get(index)?),
+            "BYTEA" => DatabaseValue::Bytes(row.try_get(index)?),
+            "TEXT" | "VARCHAR" | "BPCHAR" | "CHAR" | "NAME" => {
+                DatabaseValue::String(row.try_get(index)?)
             }
-
-            let value = match column.type_info().name().to_ascii_uppercase().as_str() {
-                "BOOL" => DatabaseValue::Bool(row.try_get(index)?),
-                "INT2" => DatabaseValue::Int(i64::from(row.try_get::<i16, _>(index)?)),
-                "INT4" => DatabaseValue::Int(i64::from(row.try_get::<i32, _>(index)?)),
-                "INT8" => DatabaseValue::Int(row.try_get(index)?),
-                "FLOAT4" => DatabaseValue::Float(f64::from(row.try_get::<f32, _>(index)?)),
-                "FLOAT8" => DatabaseValue::Float(row.try_get(index)?),
-                "BYTEA" => DatabaseValue::Bytes(row.try_get(index)?),
-                "TEXT" | "VARCHAR" | "BPCHAR" | "CHAR" | "NAME" => {
-                    DatabaseValue::String(row.try_get(index)?)
-                }
-                other => {
-                    return Err(SqlxError::UnsupportedValue(format!(
-                        "PostgreSQL type `{other}` for column `{}` cannot be represented as DatabaseValue",
-                        column.name()
-                    )));
-                }
-            };
-
-            values.push(value);
-        }
-
-        Ok(DynamicRow::new(columns, values))
+            other => {
+                return Err(SqlxError::UnsupportedValue(format!(
+                    "PostgreSQL type `{other}` for column `{}` cannot be represented as DatabaseValue",
+                    column.name()
+                )));
+            }
+        };
+        Ok(value)
     }
 
     fn rows_affected(result: &Self::QueryResult) -> u64 {
@@ -162,10 +121,8 @@ impl SqlxBackend for Postgres {
     }
 
     async fn migration_ids(connection: &mut Self::Connection) -> Result<Vec<String>, SqlxError> {
-        Ok(sqlx::query_scalar::<Postgres, String>(
-            "SELECT id FROM __unidatabase_migrations ORDER BY id",
-        )
-        .fetch_all(connection)
-        .await?)
+        Ok(sqlx::query_scalar::<Postgres, String>(SELECT_MIGRATION_IDS)
+            .fetch_all(connection)
+            .await?)
     }
 }

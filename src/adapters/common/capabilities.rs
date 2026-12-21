@@ -1,240 +1,284 @@
-//! Shared capability plumbing macros for adapters.
+//! Every query and schema capability, implemented once for all adapters.
+//!
+//! Capabilities that only some databases support are bounded by a marker trait
+//! on the context's driver, so they do not exist for other backends.
 
-/// Implements every supported query and schema capability for a type
-/// implementing `AdapterRunner`.
-///
-/// The first argument is the full impl header token group, for example
-/// `[impl]`, `[impl<'a>]` or `[impl<DB: SqlxBackend>]`. The public error type
-/// is passed explicitly so the private `AdapterRunner` trait does not leak
-/// into public capability interfaces.
-macro_rules! impl_adapter_capabilities {
-    ([$($impl:tt)*] $ty:ty, $error:ty) => {
-        #[::async_trait::async_trait]
-        $($impl)* $crate::capabilities::Searchable for $ty {
-            type Error = $error;
-            type Row = $crate::DynamicRow;
+use async_trait::async_trait;
+use uniquery::node::{
+    OperationNode,
+    query::{DeleteQueryNode, InsertQueryNode, MergeQueryNode, SelectQueryNode, UpdateQueryNode},
+    schema::{
+        AlterTableNode, AlterTypeNode, CreateIndexNode, CreateSchemaNode, CreateTableNode,
+        CreateTypeNode, CreateViewNode, DropIndexNode, DropSchemaNode, DropTableNode, DropTypeNode,
+        DropViewNode, RefreshMaterializedViewNode,
+    },
+};
 
-            async fn search(
-                &mut self,
-                node: ::uniquery::node::query::SelectQueryNode,
-            ) -> Result<Vec<Self::Row>, Self::Error> {
-                $crate::adapters::common::AdapterRunner::run_search(self, node).await
-            }
-        }
+use crate::{
+    DeleteResult, DynamicRow, InsertResult, MergeResult, UpdateResult,
+    capabilities::{
+        Deletable, IndexCreatable, IndexDroppable, Insertable, MaterializedViewRefreshable,
+        Mergeable, RawExecutable, SchemaCreatable, SchemaDroppable, Searchable, TableAlterable,
+        TableCreatable, TableDroppable, TypeAlterable, TypeCreatable, TypeDroppable, Updatable,
+        ViewCreatable, ViewDroppable,
+    },
+};
 
-        #[::async_trait::async_trait]
-        $($impl)* $crate::capabilities::Insertable for $ty {
-            type Error = $error;
+use super::{
+    context::{
+        ContextError, Driver, ExecOutcome, ExecutionContext, SupportsMaterializedViews,
+        SupportsMerge, SupportsSchemas, SupportsTypes,
+    },
+    error::reject_returning,
+};
 
-            async fn insert(
-                &mut self,
-                node: ::uniquery::node::query::InsertQueryNode,
-            ) -> Result<$crate::InsertResult, Self::Error> {
-                $crate::adapters::common::reject_returning::<Self::Error>(
-                    node.returning.is_some(),
-                )?;
-
-                let out = $crate::adapters::common::AdapterRunner::run_execute(
-                    self,
-                    node.into(),
-                    true,
-                )
-                .await?;
-
-                Ok($crate::InsertResult {
-                    rows_affected: out.rows_affected,
-                    last_insert_id: out.last_insert_id,
-                })
-            }
-        }
-
-        #[::async_trait::async_trait]
-        $($impl)* $crate::capabilities::Updatable for $ty {
-            type Error = $error;
-
-            async fn update(
-                &mut self,
-                node: ::uniquery::node::query::UpdateQueryNode,
-            ) -> Result<$crate::UpdateResult, Self::Error> {
-                $crate::adapters::common::reject_returning::<Self::Error>(
-                    node.returning.is_some(),
-                )?;
-
-                let out = $crate::adapters::common::AdapterRunner::run_execute(
-                    self,
-                    node.into(),
-                    false,
-                )
-                .await?;
-
-                Ok($crate::UpdateResult {
-                    rows_affected: out.rows_affected,
-                })
-            }
-        }
-
-        #[::async_trait::async_trait]
-        $($impl)* $crate::capabilities::Deletable for $ty {
-            type Error = $error;
-
-            async fn delete(
-                &mut self,
-                node: ::uniquery::node::query::DeleteQueryNode,
-            ) -> Result<$crate::DeleteResult, Self::Error> {
-                $crate::adapters::common::reject_returning::<Self::Error>(
-                    node.returning.is_some(),
-                )?;
-
-                let out = $crate::adapters::common::AdapterRunner::run_execute(
-                    self,
-                    node.into(),
-                    false,
-                )
-                .await?;
-
-                Ok($crate::DeleteResult {
-                    rows_affected: out.rows_affected,
-                })
-            }
-        }
-
-        $crate::adapters::common::impl_schema_capability!(
-            [$($impl)*] $ty, $error,
-            TableCreatable,
-            create_table,
-            CreateTableNode
-        );
-
-        $crate::adapters::common::impl_schema_capability!(
-            [$($impl)*] $ty, $error,
-            TableDroppable,
-            drop_table,
-            DropTableNode
-        );
-
-        $crate::adapters::common::impl_schema_capability!(
-            [$($impl)*] $ty, $error,
-            TableAlterable,
-            alter_table,
-            AlterTableNode
-        );
-
-        $crate::adapters::common::impl_schema_capability!(
-            [$($impl)*] $ty, $error,
-            IndexCreatable,
-            create_index,
-            CreateIndexNode
-        );
-
-        $crate::adapters::common::impl_schema_capability!(
-            [$($impl)*] $ty, $error,
-            IndexDroppable,
-            drop_index,
-            DropIndexNode
-        );
-
-        $crate::adapters::common::impl_schema_capability!(
-            [$($impl)*] $ty, $error,
-            ViewCreatable,
-            create_view,
-            CreateViewNode
-        );
-
-        $crate::adapters::common::impl_schema_capability!(
-            [$($impl)*] $ty, $error,
-            ViewDroppable,
-            drop_view,
-            DropViewNode
-        );
-    };
+/// Leases a connection and runs a non-query statement on it.
+async fn run<T: ExecutionContext>(
+    context: &mut T,
+    node: impl Into<OperationNode> + Send,
+    want_insert_id: bool,
+) -> Result<ExecOutcome, ContextError<T>> {
+    let node = node.into();
+    let mut lease = context.lease().await?;
+    <T::Driver>::execute(&mut *lease, node, want_insert_id).await
 }
 
-/// Implements one schema capability trait by compiling the node and running
-/// it through [`AdapterRunner::run_execute`](crate::adapters::common::AdapterRunner::run_execute),
-/// discarding the outcome.
-macro_rules! impl_schema_capability {
-    (
-        [$($impl:tt)*] $ty:ty, $error:ty,
-        $trait:ident,
-        $method:ident,
-        $node:ident
-    ) => {
-        #[::async_trait::async_trait]
-        $($impl)* $crate::capabilities::$trait for $ty {
-            type Error = $error;
+// -------------------- Queries --------------------
 
-            async fn $method(
-                &mut self,
-                node: ::uniquery::node::schema::$node,
-            ) -> Result<(), Self::Error> {
-                $crate::adapters::common::AdapterRunner::run_execute(
-                    self,
-                    node.into(),
-                    false,
-                )
-                .await?;
+#[async_trait]
+impl<T: ExecutionContext> RawExecutable for T {
+    type Error = ContextError<T>;
 
-                Ok(())
-            }
-        }
-    };
+    async fn execute_raw(&mut self, sql: &str) -> Result<u64, Self::Error> {
+        let mut lease = self.lease().await?;
+        <T::Driver>::execute_raw(&mut *lease, sql).await
+    }
 }
 
-/// Adds schema capabilities shared by the PostgreSQL and MySQL adapters.
-/// Backend-specific unsupported operations (for example PostgreSQL types) are
-/// added separately by the corresponding backend module.
-#[cfg(any(
-    feature = "sqlx-postgres",
-    feature = "sqlx-mysql",
-    feature = "diesel-postgres",
-    feature = "diesel-mysql"
-))]
-macro_rules! impl_server_schema_capabilities {
-    ([$($impl:tt)*] $ty:ty, $error:ty) => {
-        $crate::adapters::common::impl_schema_capability!(
-            [$($impl)*] $ty, $error, SchemaCreatable, create_schema, CreateSchemaNode
-        );
-        $crate::adapters::common::impl_schema_capability!(
-            [$($impl)*] $ty, $error, SchemaDroppable, drop_schema, DropSchemaNode
-        );
-    };
+#[async_trait]
+impl<T: ExecutionContext> Searchable for T {
+    type Error = ContextError<T>;
+    type Row = DynamicRow;
+
+    async fn search(&mut self, node: SelectQueryNode) -> Result<Vec<Self::Row>, Self::Error> {
+        let mut lease = self.lease().await?;
+        <T::Driver>::search(&mut *lease, node).await
+    }
 }
 
-/// Implements the PostgreSQL `MERGE` capability on an execution context.
-#[cfg(any(feature = "sqlx-postgres", feature = "diesel-postgres"))]
-macro_rules! impl_mergeable_capability {
-    ([$($impl:tt)*] $ty:ty, $error:ty) => {
-        #[::async_trait::async_trait]
-        $($impl)* $crate::capabilities::Mergeable for $ty {
-            type Error = $error;
+#[async_trait]
+impl<T: ExecutionContext> Insertable for T {
+    type Error = ContextError<T>;
 
-            async fn merge(
-                &mut self,
-                node: ::uniquery::node::query::MergeQueryNode,
-            ) -> Result<$crate::MergeResult, Self::Error> {
-                let out = $crate::adapters::common::AdapterRunner::run_execute(
-                    self,
-                    node.into(),
-                    false,
-                )
-                .await?;
-
-                Ok($crate::MergeResult {
-                    rows_affected: out.rows_affected,
-                })
-            }
-        }
-    };
+    async fn insert(&mut self, node: InsertQueryNode) -> Result<InsertResult, Self::Error> {
+        reject_returning::<Self::Error>(node.returning.is_some())?;
+        let out = run(self, node, true).await?;
+        Ok(InsertResult {
+            rows_affected: out.rows_affected,
+            last_insert_id: out.last_insert_id,
+        })
+    }
 }
 
-pub(crate) use impl_adapter_capabilities;
-#[cfg(any(feature = "sqlx-postgres", feature = "diesel-postgres"))]
-pub(crate) use impl_mergeable_capability;
-pub(crate) use impl_schema_capability;
-#[cfg(any(
-    feature = "sqlx-postgres",
-    feature = "sqlx-mysql",
-    feature = "diesel-postgres",
-    feature = "diesel-mysql"
-))]
-pub(crate) use impl_server_schema_capabilities;
+#[async_trait]
+impl<T: ExecutionContext> Updatable for T {
+    type Error = ContextError<T>;
+
+    async fn update(&mut self, node: UpdateQueryNode) -> Result<UpdateResult, Self::Error> {
+        reject_returning::<Self::Error>(node.returning.is_some())?;
+        let out = run(self, node, false).await?;
+        Ok(UpdateResult {
+            rows_affected: out.rows_affected,
+        })
+    }
+}
+
+#[async_trait]
+impl<T: ExecutionContext> Deletable for T {
+    type Error = ContextError<T>;
+
+    async fn delete(&mut self, node: DeleteQueryNode) -> Result<DeleteResult, Self::Error> {
+        reject_returning::<Self::Error>(node.returning.is_some())?;
+        let out = run(self, node, false).await?;
+        Ok(DeleteResult {
+            rows_affected: out.rows_affected,
+        })
+    }
+}
+
+#[async_trait]
+impl<T> Mergeable for T
+where
+    T: ExecutionContext,
+    T::Driver: SupportsMerge,
+{
+    type Error = ContextError<T>;
+
+    async fn merge(&mut self, node: MergeQueryNode) -> Result<MergeResult, Self::Error> {
+        let out = run(self, node, false).await?;
+        Ok(MergeResult {
+            rows_affected: out.rows_affected,
+        })
+    }
+}
+
+// -------------------- Schema statements: all databases --------------------
+
+#[async_trait]
+impl<T: ExecutionContext> TableCreatable for T {
+    type Error = ContextError<T>;
+
+    async fn create_table(&mut self, node: CreateTableNode) -> Result<(), Self::Error> {
+        run(self, node, false).await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl<T: ExecutionContext> TableDroppable for T {
+    type Error = ContextError<T>;
+
+    async fn drop_table(&mut self, node: DropTableNode) -> Result<(), Self::Error> {
+        run(self, node, false).await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl<T: ExecutionContext> TableAlterable for T {
+    type Error = ContextError<T>;
+
+    async fn alter_table(&mut self, node: AlterTableNode) -> Result<(), Self::Error> {
+        run(self, node, false).await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl<T: ExecutionContext> IndexCreatable for T {
+    type Error = ContextError<T>;
+
+    async fn create_index(&mut self, node: CreateIndexNode) -> Result<(), Self::Error> {
+        run(self, node, false).await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl<T: ExecutionContext> IndexDroppable for T {
+    type Error = ContextError<T>;
+
+    async fn drop_index(&mut self, node: DropIndexNode) -> Result<(), Self::Error> {
+        run(self, node, false).await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl<T: ExecutionContext> ViewCreatable for T {
+    type Error = ContextError<T>;
+
+    async fn create_view(&mut self, node: CreateViewNode) -> Result<(), Self::Error> {
+        run(self, node, false).await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl<T: ExecutionContext> ViewDroppable for T {
+    type Error = ContextError<T>;
+
+    async fn drop_view(&mut self, node: DropViewNode) -> Result<(), Self::Error> {
+        run(self, node, false).await?;
+        Ok(())
+    }
+}
+
+// -------------------- Schema statements: some databases --------------------
+
+#[async_trait]
+impl<T> SchemaCreatable for T
+where
+    T: ExecutionContext,
+    T::Driver: SupportsSchemas,
+{
+    type Error = ContextError<T>;
+
+    async fn create_schema(&mut self, node: CreateSchemaNode) -> Result<(), Self::Error> {
+        run(self, node, false).await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl<T> SchemaDroppable for T
+where
+    T: ExecutionContext,
+    T::Driver: SupportsSchemas,
+{
+    type Error = ContextError<T>;
+
+    async fn drop_schema(&mut self, node: DropSchemaNode) -> Result<(), Self::Error> {
+        run(self, node, false).await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl<T> TypeCreatable for T
+where
+    T: ExecutionContext,
+    T::Driver: SupportsTypes,
+{
+    type Error = ContextError<T>;
+
+    async fn create_type(&mut self, node: CreateTypeNode) -> Result<(), Self::Error> {
+        run(self, node, false).await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl<T> TypeDroppable for T
+where
+    T: ExecutionContext,
+    T::Driver: SupportsTypes,
+{
+    type Error = ContextError<T>;
+
+    async fn drop_type(&mut self, node: DropTypeNode) -> Result<(), Self::Error> {
+        run(self, node, false).await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl<T> TypeAlterable for T
+where
+    T: ExecutionContext,
+    T::Driver: SupportsTypes,
+{
+    type Error = ContextError<T>;
+
+    async fn alter_type(&mut self, node: AlterTypeNode) -> Result<(), Self::Error> {
+        run(self, node, false).await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl<T> MaterializedViewRefreshable for T
+where
+    T: ExecutionContext,
+    T::Driver: SupportsMaterializedViews,
+{
+    type Error = ContextError<T>;
+
+    async fn refresh_materialized_view(
+        &mut self,
+        node: RefreshMaterializedViewNode,
+    ) -> Result<(), Self::Error> {
+        run(self, node, false).await?;
+        Ok(())
+    }
+}

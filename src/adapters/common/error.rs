@@ -3,7 +3,7 @@
 use uniquery::compiler::CompileError;
 
 /// Implemented by adapter error types so shared code can build them.
-pub(crate) trait AdapterError: From<CompileError> {
+pub trait AdapterError: From<CompileError> {
     fn unsupported(message: impl Into<String>) -> Self;
 }
 

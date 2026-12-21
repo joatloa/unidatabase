@@ -27,7 +27,7 @@ use unidatabase::{
 use uniquery::{
     builder::{InsertQueryBuilder, SelectQueryBuilder},
     compiler::{SqlCompiler, SqliteDialect},
-    node::{expression::Operator, reference::col, value::val},
+    node::{InsertQueryNode, SelectQueryNode, expression::Operator, reference::col, value::val},
 };
 
 // -------------------- Benchmark data --------------------
@@ -45,19 +45,18 @@ struct BenchRow {
 
 // -------------------- Uniquery nodes --------------------
 
-fn insert_node() -> uniquery::node::query::InsertQueryNode {
+fn insert_node() -> InsertQueryNode {
     InsertQueryBuilder::into("bench_items")
         .columns(["name", "age"])
         .values_row([val("criterion"), val(30_i64)])
-        .into_operation_node()
+        .into_inner()
 }
 
-fn select_node() -> uniquery::node::query::SelectQueryNode {
-    SelectQueryBuilder::new()
+fn select_node() -> SelectQueryNode {
+    SelectQueryBuilder::from("bench_items")
         .select_many(["id", "name", "age"])
-        .from("bench_items")
         .where_compare(col("id"), Operator::Eq, val(1_i64))
-        .into_operation_node()
+        .into_inner()
 }
 
 // -------------------- Database setup --------------------
@@ -115,10 +114,8 @@ fn compilation(c: &mut Criterion) {
     // ----- Register benchmark
     c.bench_function("compilation/sqlite_select_node", |b| {
         b.iter(|| {
-            let mut dialect = SqliteDialect::default();
             let operation: uniquery::node::OperationNode = node.clone().into();
-
-            black_box(dialect.compile_query(black_box(&operation)).unwrap())
+            black_box(SqliteDialect::compile_query(black_box(&operation)).unwrap())
         })
     });
 }

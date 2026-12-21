@@ -13,10 +13,13 @@ use uniquery::{
 };
 
 use super::common::{
-    DieselBackend, DieselError, DieselValueDecode, execute_generic, execute_raw_generic,
-    migration_ids_generic, search_generic,
+    DieselBackend, DieselDriver, DieselError, DieselValueDecode, execute_generic,
+    execute_raw_generic, migration_ids_generic, search_generic,
 };
-use crate::{Backend, DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
+use crate::{
+    DatabaseValue, DynamicRow,
+    adapters::common::{ExecOutcome, SupportsSchemas},
+};
 
 /// Errors returned by the Diesel MySQL adapter.
 ///
@@ -32,22 +35,6 @@ pub type DieselMySqlPool = DieselPool<DieselMySqlRawConnection>;
 /// A connection checked out of a [`DieselMySqlPool`]; returned to the pool
 /// when dropped.
 pub type DieselMySqlConnection = DieselObject<DieselMySqlRawConnection>;
-
-impl Backend for DieselMySqlRawConnection {
-    const ADAPTER: crate::Adapter = crate::Adapter::Diesel;
-    const DIALECT: crate::Dialect = crate::Dialect::MySql;
-}
-
-// -------------------- Backend capability registration --------------------
-
-crate::adapters::common::impl_adapter_capabilities!(
-    [impl] DieselMySqlConnection,
-    DieselError
-);
-crate::adapters::common::impl_adapter_capabilities!(
-    [impl] DieselMySqlPool,
-    DieselError
-);
 
 // -------------------- Backend Configuration & Capabilities --------------------
 
@@ -89,17 +76,9 @@ impl DieselBackend for DieselMySqlRawConnection {
     }
 }
 
-macro_rules! impl_mysql_extras {
-    ($ty:ty) => {
-        $crate::adapters::common::impl_server_schema_capabilities!(
-            [impl] $ty, DieselMySqlError
-        );
-    };
-}
+// -------------------- Optional dialect features --------------------
 
-impl_mysql_extras!(DieselMySqlRawConnection);
-impl_mysql_extras!(DieselMySqlConnection);
-impl_mysql_extras!(DieselMySqlPool);
+impl SupportsSchemas for DieselDriver<DieselMySqlRawConnection> {}
 
 // -------------------- Dynamic Value Deserialization --------------------
 

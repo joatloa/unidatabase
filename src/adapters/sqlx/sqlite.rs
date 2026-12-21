@@ -8,7 +8,10 @@ use uniquery::{
 };
 
 use super::common::{SqlxBackend, SqlxError, execute_on, raw_on, search_on};
-use crate::{ColumnInfo, DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
+use crate::{
+    DatabaseValue, DynamicRow,
+    adapters::common::{ExecOutcome, SELECT_MIGRATION_IDS},
+};
 
 /// Pool of SQLx SQLite connections.
 pub type SqlxSqlitePool = sqlx::SqlitePool;
@@ -29,41 +32,22 @@ impl SqlxBackend for Sqlite {
         None
     }
 
-    fn decode(row: Self::Row) -> Result<DynamicRow, SqlxError> {
-        let mut columns = Vec::with_capacity(row.len());
-        let mut values = Vec::with_capacity(row.len());
-
-        for (index, column) in row.columns().iter().enumerate() {
-            columns.push(ColumnInfo {
-                name: column.name().to_owned(),
-                type_name: Some(column.type_info().name().to_owned()),
-                nullable: None,
-            });
-
-            let raw = row.try_get_raw(index)?;
-            if raw.is_null() {
-                values.push(DatabaseValue::Null);
-                continue;
+    fn decode_value(row: &Self::Row, index: usize) -> Result<DatabaseValue, SqlxError> {
+        let raw = row.try_get_raw(index)?;
+        let value = match raw.type_info().name().to_ascii_uppercase().as_str() {
+            "INTEGER" | "INT" | "BIGINT" => DatabaseValue::Int(row.try_get(index)?),
+            "BOOLEAN" | "BOOL" => DatabaseValue::Bool(row.try_get(index)?),
+            "REAL" | "FLOAT" | "DOUBLE" => DatabaseValue::Float(row.try_get(index)?),
+            "BLOB" => DatabaseValue::Bytes(row.try_get(index)?),
+            "TEXT" | "VARCHAR" | "CHAR" | "CLOB" => DatabaseValue::String(row.try_get(index)?),
+            other => {
+                return Err(SqlxError::UnsupportedValue(format!(
+                    "SQLite returned unsupported storage type `{other}` for column `{}`",
+                    row.columns()[index].name()
+                )));
             }
-
-            let value = match raw.type_info().name().to_ascii_uppercase().as_str() {
-                "INTEGER" | "INT" | "BIGINT" => DatabaseValue::Int(row.try_get(index)?),
-                "BOOLEAN" | "BOOL" => DatabaseValue::Bool(row.try_get(index)?),
-                "REAL" | "FLOAT" | "DOUBLE" => DatabaseValue::Float(row.try_get(index)?),
-                "BLOB" => DatabaseValue::Bytes(row.try_get(index)?),
-                "TEXT" | "VARCHAR" | "CHAR" | "CLOB" => DatabaseValue::String(row.try_get(index)?),
-                other => {
-                    return Err(SqlxError::UnsupportedValue(format!(
-                        "SQLite returned unsupported storage type `{other}` for column `{}`",
-                        column.name()
-                    )));
-                }
-            };
-
-            values.push(value);
-        }
-
-        Ok(DynamicRow::new(columns, values))
+        };
+        Ok(value)
     }
 
     fn rows_affected(result: &Self::QueryResult) -> u64 {
@@ -94,10 +78,8 @@ impl SqlxBackend for Sqlite {
     }
 
     async fn migration_ids(connection: &mut Self::Connection) -> Result<Vec<String>, SqlxError> {
-        Ok(sqlx::query_scalar::<Sqlite, String>(
-            "SELECT id FROM __unidatabase_migrations ORDER BY id",
-        )
-        .fetch_all(connection)
-        .await?)
+        Ok(sqlx::query_scalar::<Sqlite, String>(SELECT_MIGRATION_IDS)
+            .fetch_all(connection)
+            .await?)
     }
 }

@@ -29,10 +29,11 @@ impl OperationNodeVisitor for ImmediateValueGuard {
 }
 
 /// Compile an operation with the selected Uniquery SQL dialect.
-pub(crate) fn compile_dialect<D: SqlCompiler + Default, E: AdapterError>(
+pub(crate) fn compile_dialect<D: SqlCompiler, E: AdapterError>(
     node: impl Into<OperationNode>,
 ) -> Result<CompiledQuery, E> {
     let operation = node.into();
+
     let mut guard = ImmediateValueGuard::default();
     let _ = walk_node_at(&mut guard, &operation);
     if guard.found {
@@ -40,6 +41,6 @@ pub(crate) fn compile_dialect<D: SqlCompiler + Default, E: AdapterError>(
             "Uniquery ValueNode.immediate=true is not supported; use bound values",
         ));
     }
-    let mut dialect = D::default();
-    Ok(dialect.compile_query(&operation)?)
+
+    Ok(D::compile_query(&operation)?)
 }

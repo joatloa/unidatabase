@@ -9,9 +9,9 @@
 /// Owned, backend-neutral value returned from a database or used by an
 /// application when mapping dynamic rows.
 ///
-/// Temporal, decimal, UUID, and JSON values are represented explicitly as
-/// strings for now. Adapters must not infer one of those types from arbitrary
-/// text; applications should apply schema-aware conversion themselves.
+/// Decimal, JSON, UUID, and temporal values are represented as [`String`].
+/// Their original database types are not preserved by `DatabaseValue`;
+/// applications should apply schema-aware conversion themselves.
 ///
 /// # Examples
 ///
@@ -36,30 +36,18 @@ pub enum DatabaseValue {
     Null,
     /// A boolean.
     Bool(bool),
-    /// A signed 64-bit integer. SQLite integers always decode to this.
+    /// A signed 64-bit integer.
     Int(i64),
     /// An unsigned 64-bit integer.
     UInt(u64),
+    /// A signed 128-bit integer.
+    BigInt(i128),
     /// A 64-bit floating point number.
     Float(f64),
-    /// UTF-8 text.
+    /// UTF-8 text, including decimal, JSON, UUID, and temporal values.
     String(String),
     /// Raw bytes (a `BLOB`).
     Bytes(Vec<u8>),
-    /// An exact decimal number, kept as its textual representation.
-    Decimal(String),
-    /// A JSON document, kept as its textual representation.
-    Json(String),
-    /// A UUID in its textual representation.
-    Uuid(String),
-    /// A calendar date in its textual representation.
-    Date(String),
-    /// A time of day in its textual representation.
-    Time(String),
-    /// A timestamp without a time zone, in its textual representation.
-    Timestamp(String),
-    /// A timestamp with a time zone, in its textual representation.
-    TimestampTz(String),
 }
 
 // -------------------- Rows --------------------
@@ -228,6 +216,7 @@ impl DatabaseRow for DynamicRow {
     fn columns(&self) -> &[ColumnInfo] {
         self.columns()
     }
+
     fn get(&self, name: &str) -> Option<&DatabaseValue> {
         self.get(name)
     }

@@ -2549,9 +2549,9 @@ dependencies = [
 
 [[package]]
 name = "uniquery"
-version = "0.1.0"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f216af0506911045563a706389c11a4fcd7b0a2f12ec5737d81caac1feb4c738"
+checksum = "6067af565749ae1c9f70cce2ae8104eaa5b36e313fabd9271224e06f75aa2b13"
 dependencies = [
  "redundancy",
 ]
