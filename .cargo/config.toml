@@ -18,3 +18,6 @@ docs-open         = "doc --all-features --open --no-deps"
 
 # Examples
 run-users         = "run --example users --features sqlx-sqlite"
+
+# Benchmark
+bench-sqlite      = "bench --bench sqlite --features sqlx-sqlite,diesel-sqlite"
