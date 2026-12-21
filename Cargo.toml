@@ -35,7 +35,7 @@ sqlx = ["dep:sqlx"]
 diesel = ["dep:diesel", "dep:diesel-async", "dep:diesel-dynamic-schema"]
 
 # SQLx backends
-sqlx-mysql = ["sqlx", "sqlx/mysql"]
+sqlx-mysql = ["sqlx", "sqlx/mysql", "sqlx/json"]
 sqlx-postgres = ["sqlx", "sqlx/postgres"]
 sqlx-sqlite = ["sqlx", "sqlx/sqlite"]
 sqlx-all = ["sqlx-mysql", "sqlx-postgres", "sqlx-sqlite"]

@@ -217,9 +217,13 @@ Backend integrations are enabled through Cargo features. Each adapter provides i
 | Database library | Database | Feature |
 |---|---|---|
 | SQLx | SQLite | `sqlx-sqlite` |
+| SQLx | PostgreSQL | `sqlx-postgres` |
+| SQLx | MySQL | `sqlx-mysql` |
 | Diesel Async | SQLite | `diesel-sqlite` |
+| Diesel Async | PostgreSQL | `diesel-postgres` |
+| Diesel Async | MySQL | `diesel-mysql` |
 
-Support for additional database engines and adapters can be added independently without changing the common capability interfaces.
+Each backend is enabled independently. The PostgreSQL adapters expose `Mergeable` on PostgreSQL 15 and later. PostgreSQL and MySQL integration tests use `SQLX_POSTGRES_URL`, `SQLX_MYSQL_URL`, `DIESEL_POSTGRES_URL`, and `DIESEL_MYSQL_URL`; in CI, configure the variables for the backends being tested.
 
 ## License
 

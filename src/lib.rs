@@ -36,9 +36,8 @@
 //!
 //! # Features
 //!
-//! Adapters are enabled through Cargo features: `sqlx-sqlite` and
-//! `diesel-sqlite` provide working SQLite adapters; the PostgreSQL and MySQL
-//! features are reserved for adapters that are not implemented yet.
+//! Adapters are enabled independently through Cargo features for SQLx and
+//! Diesel Async with SQLite, PostgreSQL and MySQL.
 
 #![deny(missing_docs)]
 
