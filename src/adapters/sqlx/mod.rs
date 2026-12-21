@@ -3,7 +3,6 @@
 //! Each backend is enabled by its own Cargo feature (`sqlx-sqlite`,
 //! `sqlx-postgres`, `sqlx-mysql`).
 
-mod capabilities;
 mod common;
 
 #[cfg(feature = "sqlx-mysql")]

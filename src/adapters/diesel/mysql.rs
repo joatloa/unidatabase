@@ -1,20 +1,25 @@
 //! MySQL adapter built on Diesel Async.
 
+use async_trait::async_trait;
 use diesel::{
     deserialize::{self, FromSql},
     mysql::{Mysql, MysqlType, MysqlValue},
-    sql_types::{BigInt, Double, Text},
+    sql_types::{BigInt, Double, Nullable, Text},
 };
 use diesel_async::pooled_connection::{
     AsyncDieselConnectionManager,
     deadpool::{Object as DieselObject, Pool as DieselPool},
 };
-use diesel_dynamic_schema::dynamic_value::Any;
-use uniquery::compiler::MysqlDialect;
+use uniquery::{
+    compiler::MysqlDialect,
+    node::{OperationNode, query::SelectQueryNode},
+};
 
-use super::capabilities::{impl_diesel_capabilities, impl_diesel_contexts};
-use super::common::{DieselBackend, DieselError, diesel_ops};
-use crate::DatabaseValue;
+use super::common::{
+    DieselBackend, DieselError, DieselValueDecode, execute_generic, execute_raw_generic,
+    search_generic,
+};
+use crate::{DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
 
 /// Errors returned by the Diesel MySQL adapter.
 ///
@@ -30,6 +35,17 @@ pub type DieselMySqlPool = DieselPool<DieselMySqlRawConnection>;
 /// A connection checked out of a [`DieselMySqlPool`]; returned to the pool
 /// when dropped.
 pub type DieselMySqlConnection = DieselObject<DieselMySqlRawConnection>;
+
+// -------------------- Backend capability registration --------------------
+
+crate::adapters::common::impl_adapter_capabilities!(
+    [impl] DieselMySqlConnection,
+    DieselError
+);
+crate::adapters::common::impl_adapter_capabilities!(
+    [impl] DieselMySqlPool,
+    DieselError
+);
 
 /// Builds a Diesel Async MySQL pool for `url`, holding at most
 /// `max_connections` connections.
@@ -62,46 +78,38 @@ pub async fn connect_mysql_pool(
 
 // -------------------- Backend Configuration & Capabilities --------------------
 
-impl DieselBackend for Mysql {
-    type Error = DieselMySqlError;
+#[async_trait]
+impl DieselBackend for DieselMySqlRawConnection {
     type Dialect = MysqlDialect;
+    const LAST_INSERT_ID_SQL: Option<&'static str> = Some("SELECT LAST_INSERT_ID() AS id");
 
-    fn pool_error(message: String) -> Self::Error {
-        DieselMySqlError::Pool(message)
+    async fn search_query(
+        &mut self,
+        node: SelectQueryNode,
+    ) -> Result<Vec<DynamicRow>, DieselError> {
+        search_generic::<Self, MysqlDialect, Nullable<Text>, Option<String>>(self, node, || None)
+            .await
     }
 
-    fn query_error(error: diesel::result::Error) -> Self::Error {
-        DieselMySqlError::Query(error)
+    async fn execute_query(
+        &mut self,
+        node: OperationNode,
+        want_insert_id: bool,
+    ) -> Result<ExecOutcome, DieselError> {
+        execute_generic::<Self, MysqlDialect, Nullable<Text>, Option<String>>(
+            self,
+            node,
+            want_insert_id,
+            Self::LAST_INSERT_ID_SQL,
+            || None,
+        )
+        .await
+    }
+
+    async fn raw_query(&mut self, sql: &str) -> Result<u64, DieselError> {
+        execute_raw_generic::<Self>(self, sql).await
     }
 }
-
-diesel_ops!(
-    backend: Mysql,
-    error: DieselMySqlError,
-    dialect: MysqlDialect,
-    null_sql: diesel::sql_types::Nullable<Text>,
-    null_value: Option<String>,
-    null_expr: None,
-    last_insert_sql: Some("SELECT LAST_INSERT_ID() AS id"),
-);
-
-impl_diesel_contexts!(
-    backend: Mysql,
-    error: DieselMySqlError,
-    raw: DieselMySqlRawConnection,
-    object: DieselMySqlConnection,
-    pool: DieselMySqlPool,
-    search: search_on,
-    execute: execute_on,
-    execute_raw: execute_raw_on,
-);
-
-impl_diesel_capabilities!(
-    DieselMySqlRawConnection,
-    DieselMySqlConnection,
-    DieselMySqlPool,
-    DieselMySqlError,
-);
 
 macro_rules! impl_mysql_extras {
     ($ty:ty) => {
@@ -117,8 +125,8 @@ impl_mysql_extras!(DieselMySqlPool);
 
 // -------------------- Dynamic Value Deserialization --------------------
 
-impl FromSql<Any, Mysql> for DatabaseValue {
-    fn from_sql(value: MysqlValue<'_>) -> deserialize::Result<Self> {
+impl DieselValueDecode for Mysql {
+    fn decode_value(value: MysqlValue<'_>) -> deserialize::Result<DatabaseValue> {
         match value.value_type() {
             MysqlType::Tiny => <i8 as FromSql<diesel::sql_types::TinyInt, Mysql>>::from_sql(value)
                 .map(|v| DatabaseValue::Int(v as i64)),

@@ -47,6 +47,41 @@ pub type SqlxPostgresTransaction<'a> = sqlx::Transaction<'a, Postgres>;
 /// Errors returned by the SQLx PostgreSQL adapter.
 pub type SqlxPostgresError = SqlxError;
 
+// -------------------- Backend capability registration --------------------
+
+macro_rules! impl_postgres_capabilities {
+    ([$($impl:tt)*] $ty:ty) => {
+        crate::adapters::common::impl_server_schema_capabilities!(
+            [$($impl)*] $ty, SqlxError
+        );
+        crate::adapters::common::impl_mergeable_capability!(
+            [$($impl)*] $ty, SqlxError
+        );
+        crate::adapters::common::impl_schema_capability!(
+            [$($impl)*] $ty, SqlxError,
+            TypeCreatable, create_type, CreateTypeNode
+        );
+        crate::adapters::common::impl_schema_capability!(
+            [$($impl)*] $ty, SqlxError,
+            TypeDroppable, drop_type, DropTypeNode
+        );
+        crate::adapters::common::impl_schema_capability!(
+            [$($impl)*] $ty, SqlxError,
+            TypeAlterable, alter_type, AlterTypeNode
+        );
+        crate::adapters::common::impl_schema_capability!(
+            [$($impl)*] $ty, SqlxError,
+            MaterializedViewRefreshable,
+            refresh_materialized_view,
+            RefreshMaterializedViewNode
+        );
+    };
+}
+
+impl_postgres_capabilities!([impl] ::sqlx::Pool<::sqlx::Postgres>);
+impl_postgres_capabilities!([impl] ::sqlx::pool::PoolConnection<::sqlx::Postgres>);
+impl_postgres_capabilities!([impl<'a>] ::sqlx::Transaction<'a, ::sqlx::Postgres>);
+
 #[async_trait]
 impl SqlxBackend for Postgres {
     type Dialect = PostgresDialect;

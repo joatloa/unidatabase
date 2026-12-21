@@ -1,20 +1,25 @@
 //! SQLite adapter built on Diesel Async.
 
+use async_trait::async_trait;
 use diesel::{
     deserialize::{self, FromSql},
-    sql_types::{BigInt, Binary, Double, Text},
+    sql_types::{BigInt, Binary, Double, Nullable, Text},
     sqlite::{Sqlite, SqliteType, SqliteValue},
 };
 use diesel_async::pooled_connection::{
     AsyncDieselConnectionManager,
     deadpool::{Object as DieselObject, Pool as DieselPool},
 };
-use diesel_dynamic_schema::dynamic_value::Any;
-use uniquery::compiler::SqliteDialect;
+use uniquery::{
+    compiler::SqliteDialect,
+    node::{OperationNode, query::SelectQueryNode},
+};
 
-use super::capabilities::{impl_diesel_capabilities, impl_diesel_contexts};
-use super::common::{DieselBackend, DieselError, diesel_ops};
-use crate::DatabaseValue;
+use super::common::{
+    DieselBackend, DieselError, DieselValueDecode, execute_generic, execute_raw_generic,
+    search_generic,
+};
+use crate::{DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
 
 /// Errors returned by the Diesel SQLite adapter.
 ///
@@ -80,55 +85,56 @@ pub async fn in_memory_sqlite_pool() -> Result<DieselSqlitePool, DieselSqliteErr
     connect_sqlite_pool(":memory:", 1).await
 }
 
-// -------------------- Backend Configuration & Capabilities --------------------
+// -------------------- Backend capability registration --------------------
 
-impl DieselBackend for Sqlite {
-    type Error = DieselSqliteError;
+crate::adapters::common::impl_adapter_capabilities!(
+    [impl] DieselSqliteConnection,
+    DieselError
+);
+crate::adapters::common::impl_adapter_capabilities!(
+    [impl] DieselSqlitePool,
+    DieselError
+);
+
+#[async_trait]
+impl DieselBackend for DieselSqliteRawConnection {
     type Dialect = SqliteDialect;
+    const LAST_INSERT_ID_SQL: Option<&'static str> = Some("SELECT last_insert_rowid() AS id");
 
-    fn pool_error(message: String) -> Self::Error {
-        DieselSqliteError::Pool(message)
+    async fn search_query(
+        &mut self,
+        node: SelectQueryNode,
+    ) -> Result<Vec<DynamicRow>, DieselError> {
+        search_generic::<Self, SqliteDialect, Nullable<Text>, Option<String>>(self, node, || None)
+            .await
     }
 
-    fn query_error(error: diesel::result::Error) -> Self::Error {
-        DieselSqliteError::Query(error)
+    async fn execute_query(
+        &mut self,
+        node: OperationNode,
+        want_insert_id: bool,
+    ) -> Result<ExecOutcome, DieselError> {
+        execute_generic::<Self, SqliteDialect, Nullable<Text>, Option<String>>(
+            self,
+            node,
+            want_insert_id,
+            Self::LAST_INSERT_ID_SQL,
+            || None,
+        )
+        .await
+    }
+
+    async fn raw_query(&mut self, sql: &str) -> Result<u64, DieselError> {
+        execute_raw_generic::<Self>(self, sql).await
     }
 }
 
-diesel_ops!(
-    backend: Sqlite,
-    error: DieselSqliteError,
-    dialect: SqliteDialect,
-    null_sql: diesel::sql_types::Nullable<Text>,
-    null_value: Option<String>,
-    null_expr: None,
-    last_insert_sql: Some("SELECT last_insert_rowid() AS id"),
-);
-
-impl_diesel_contexts!(
-    backend: Sqlite,
-    error: DieselSqliteError,
-    raw: DieselSqliteRawConnection,
-    object: DieselSqliteConnection,
-    pool: DieselSqlitePool,
-    search: search_on,
-    execute: execute_on,
-    execute_raw: execute_raw_on,
-);
-
-impl_diesel_capabilities!(
-    DieselSqliteRawConnection,
-    DieselSqliteConnection,
-    DieselSqlitePool,
-    DieselSqliteError,
-);
-
 // -------------------- Dynamic Value Deserialization --------------------
 
-// Diesel's Any marker allows one runtime-selected FromSql implementation to
-// decode SQLite's dynamically typed result columns.
-impl FromSql<Any, Sqlite> for DatabaseValue {
-    fn from_sql(value: SqliteValue<'_, '_, '_>) -> deserialize::Result<Self> {
+// Diesel's Any marker allows one runtime-selected decoder to decode SQLite's
+// dynamically typed result columns.
+impl DieselValueDecode for Sqlite {
+    fn decode_value(value: SqliteValue<'_, '_, '_>) -> deserialize::Result<DatabaseValue> {
         match value.value_type() {
             Some(SqliteType::Text) => {
                 <String as FromSql<Text, Sqlite>>::from_sql(value).map(DatabaseValue::String)

@@ -1,5 +1,6 @@
 //! PostgreSQL adapter built on Diesel Async.
 
+use async_trait::async_trait;
 use diesel::{
     deserialize::{self, FromSql},
     pg::{Pg, PgTypeMetadata, PgValue},
@@ -10,12 +11,16 @@ use diesel_async::pooled_connection::{
     AsyncDieselConnectionManager,
     deadpool::{Object as DieselObject, Pool as DieselPool},
 };
-use diesel_dynamic_schema::dynamic_value::Any;
-use uniquery::compiler::PostgresDialect;
+use uniquery::{
+    compiler::PostgresDialect,
+    node::{OperationNode, query::SelectQueryNode},
+};
 
-use super::capabilities::{impl_diesel_capabilities, impl_diesel_contexts};
-use super::common::{DieselBackend, DieselError, diesel_ops};
-use crate::DatabaseValue;
+use super::common::{
+    DieselBackend, DieselError, DieselValueDecode, execute_generic, execute_raw_generic,
+    search_generic,
+};
+use crate::{DatabaseValue, DynamicRow, adapters::common::ExecOutcome};
 
 /// Errors returned by the Diesel PostgreSQL adapter.
 ///
@@ -31,6 +36,17 @@ pub type DieselPostgresPool = DieselPool<DieselPostgresRawConnection>;
 /// A connection checked out of a [`DieselPostgresPool`]; returned to the pool
 /// when dropped.
 pub type DieselPostgresConnection = DieselObject<DieselPostgresRawConnection>;
+
+// -------------------- Backend capability registration --------------------
+
+crate::adapters::common::impl_adapter_capabilities!(
+    [impl] DieselPostgresConnection,
+    DieselError
+);
+crate::adapters::common::impl_adapter_capabilities!(
+    [impl] DieselPostgresPool,
+    DieselError
+);
 
 /// Builds a Diesel Async PostgreSQL pool for `url`, holding at most
 /// `max_connections` connections.
@@ -86,46 +102,37 @@ impl ToSql<PgUnknown, Pg> for PgNull {
     }
 }
 
-impl DieselBackend for Pg {
-    type Error = DieselPostgresError;
+#[async_trait]
+impl DieselBackend for DieselPostgresRawConnection {
     type Dialect = PostgresDialect;
+    const LAST_INSERT_ID_SQL: Option<&'static str> = None;
 
-    fn pool_error(message: String) -> Self::Error {
-        DieselPostgresError::Pool(message)
+    async fn search_query(
+        &mut self,
+        node: SelectQueryNode,
+    ) -> Result<Vec<DynamicRow>, DieselError> {
+        search_generic::<Self, PostgresDialect, PgUnknown, PgNull>(self, node, || PgNull).await
     }
 
-    fn query_error(error: diesel::result::Error) -> Self::Error {
-        DieselPostgresError::Query(error)
+    async fn execute_query(
+        &mut self,
+        node: OperationNode,
+        want_insert_id: bool,
+    ) -> Result<ExecOutcome, DieselError> {
+        execute_generic::<Self, PostgresDialect, PgUnknown, PgNull>(
+            self,
+            node,
+            want_insert_id,
+            Self::LAST_INSERT_ID_SQL,
+            || PgNull,
+        )
+        .await
+    }
+
+    async fn raw_query(&mut self, sql: &str) -> Result<u64, DieselError> {
+        execute_raw_generic::<Self>(self, sql).await
     }
 }
-
-diesel_ops!(
-    backend: Pg,
-    error: DieselPostgresError,
-    dialect: PostgresDialect,
-    null_sql: PgUnknown,
-    null_value: PgNull,
-    null_expr: PgNull,
-    last_insert_sql: None::<&'static str>,
-);
-
-impl_diesel_contexts!(
-    backend: Pg,
-    error: DieselPostgresError,
-    raw: DieselPostgresRawConnection,
-    object: DieselPostgresConnection,
-    pool: DieselPostgresPool,
-    search: search_on,
-    execute: execute_on,
-    execute_raw: execute_raw_on,
-);
-
-impl_diesel_capabilities!(
-    DieselPostgresRawConnection,
-    DieselPostgresConnection,
-    DieselPostgresPool,
-    DieselPostgresError,
-);
 
 macro_rules! impl_postgres_extras {
     ($ty:ty) => {
@@ -162,8 +169,8 @@ impl_postgres_extras!(DieselPostgresPool);
 
 // -------------------- Dynamic Value Deserialization --------------------
 
-impl FromSql<Any, Pg> for DatabaseValue {
-    fn from_sql(value: PgValue<'_>) -> deserialize::Result<Self> {
+impl DieselValueDecode for Pg {
+    fn decode_value(value: PgValue<'_>) -> deserialize::Result<DatabaseValue> {
         match value.get_oid().get() {
             16 => <bool as FromSql<Bool, Pg>>::from_sql(value).map(DatabaseValue::Bool),
             21 => <i16 as FromSql<diesel::sql_types::SmallInt, Pg>>::from_sql(value)

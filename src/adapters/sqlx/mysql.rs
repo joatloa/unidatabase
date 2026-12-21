@@ -23,6 +23,20 @@ pub type SqlxMySqlTransaction<'a> = sqlx::Transaction<'a, MySql>;
 /// Errors returned by the SQLx MySQL adapter.
 pub type SqlxMySqlError = SqlxError;
 
+// -------------------- Backend capability registration --------------------
+
+macro_rules! impl_mysql_capabilities {
+    ([$($impl:tt)*] $ty:ty) => {
+        crate::adapters::common::impl_server_schema_capabilities!(
+            [$($impl)*] $ty, SqlxError
+        );
+    };
+}
+
+impl_mysql_capabilities!([impl] ::sqlx::Pool<::sqlx::MySql>);
+impl_mysql_capabilities!([impl] ::sqlx::pool::PoolConnection<::sqlx::MySql>);
+impl_mysql_capabilities!([impl<'a>] ::sqlx::Transaction<'a, ::sqlx::MySql>);
+
 #[async_trait]
 impl SqlxBackend for MySql {
     type Dialect = MysqlDialect;

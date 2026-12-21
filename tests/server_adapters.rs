@@ -4,7 +4,16 @@
 //! In CI (`CI` is set), missing URLs are treated as configuration errors.
 
 macro_rules! server_adapter_tests {
-    ($module:ident, $feature:literal, $pool:ty, $error:ty, $connect:path, $url_env:literal, $table_ddl:literal) => {
+    (
+        $module:ident,
+        $feature:literal,
+        $pool:ty,
+        $error:ty,
+        $connect:path,
+        $url_env:literal,
+        $table:literal,
+        $table_ddl:literal
+    ) => {
         #[cfg(feature = $feature)]
         mod $module {
             use unidatabase::{
@@ -31,11 +40,12 @@ macro_rules! server_adapter_tests {
                         return None;
                     }
                 };
+
                 Some($connect(&url, 2).await.expect("connect to test database"))
             }
 
             fn insert_node() -> uniquery::node::query::InsertQueryNode {
-                InsertQueryBuilder::into("unidatabase_adapter_smoke")
+                InsertQueryBuilder::into($table)
                     .columns(["label"])
                     .values_row([val("hello")])
                     .into_operation_node()
@@ -44,7 +54,7 @@ macro_rules! server_adapter_tests {
             fn select_node() -> uniquery::node::query::SelectQueryNode {
                 SelectQueryBuilder::new()
                     .select_all()
-                    .from("unidatabase_adapter_smoke")
+                    .from($table)
                     .into_operation_node()
             }
 
@@ -53,9 +63,11 @@ macro_rules! server_adapter_tests {
                 let Some(mut db) = pool().await else {
                     return;
                 };
-                db.execute_raw("DROP TABLE IF EXISTS unidatabase_adapter_smoke")
+
+                db.execute_raw(concat!("DROP TABLE IF EXISTS ", $table))
                     .await
                     .unwrap();
+
                 db.execute_raw($table_ddl).await.unwrap();
 
                 let inserted = db.insert(insert_node()).await.unwrap();
@@ -74,7 +86,8 @@ macro_rules! server_adapter_tests {
                 .unwrap();
 
                 assert_eq!(db.search(select_node()).await.unwrap().len(), 2);
-                db.execute_raw("DROP TABLE unidatabase_adapter_smoke")
+
+                db.execute_raw(concat!("DROP TABLE ", $table))
                     .await
                     .unwrap();
             }
@@ -89,8 +102,10 @@ server_adapter_tests!(
     unidatabase::adapters::sqlx::SqlxPostgresError,
     unidatabase::adapters::sqlx::connect_postgres_pool,
     "SQLX_POSTGRES_URL",
-    "CREATE TABLE unidatabase_adapter_smoke (id BIGSERIAL PRIMARY KEY, label TEXT NOT NULL)"
+    "unidatabase_sqlx_postgres_smoke",
+    "CREATE TABLE unidatabase_sqlx_postgres_smoke (id BIGSERIAL PRIMARY KEY, label TEXT NOT NULL)"
 );
+
 server_adapter_tests!(
     sqlx_mysql,
     "sqlx-mysql",
@@ -98,8 +113,10 @@ server_adapter_tests!(
     unidatabase::adapters::sqlx::SqlxMySqlError,
     unidatabase::adapters::sqlx::connect_mysql_pool,
     "SQLX_MYSQL_URL",
-    "CREATE TABLE unidatabase_adapter_smoke (id BIGINT AUTO_INCREMENT PRIMARY KEY, label TEXT NOT NULL)"
+    "unidatabase_sqlx_mysql_smoke",
+    "CREATE TABLE unidatabase_sqlx_mysql_smoke (id BIGINT AUTO_INCREMENT PRIMARY KEY, label TEXT NOT NULL)"
 );
+
 server_adapter_tests!(
     diesel_postgres,
     "diesel-postgres",
@@ -107,8 +124,10 @@ server_adapter_tests!(
     unidatabase::adapters::diesel::DieselPostgresError,
     unidatabase::adapters::diesel::connect_postgres_pool,
     "DIESEL_POSTGRES_URL",
-    "CREATE TABLE unidatabase_adapter_smoke (id BIGSERIAL PRIMARY KEY, label TEXT NOT NULL)"
+    "unidatabase_diesel_postgres_smoke",
+    "CREATE TABLE unidatabase_diesel_postgres_smoke (id BIGSERIAL PRIMARY KEY, label TEXT NOT NULL)"
 );
+
 server_adapter_tests!(
     diesel_mysql,
     "diesel-mysql",
@@ -116,5 +135,6 @@ server_adapter_tests!(
     unidatabase::adapters::diesel::DieselMySqlError,
     unidatabase::adapters::diesel::connect_mysql_pool,
     "DIESEL_MYSQL_URL",
-    "CREATE TABLE unidatabase_adapter_smoke (id BIGINT AUTO_INCREMENT PRIMARY KEY, label TEXT NOT NULL)"
+    "unidatabase_diesel_mysql_smoke",
+    "CREATE TABLE unidatabase_diesel_mysql_smoke (id BIGINT AUTO_INCREMENT PRIMARY KEY, label TEXT NOT NULL)"
 );

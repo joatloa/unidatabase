@@ -3,7 +3,6 @@
 //! Each backend is enabled by its own Cargo feature (`diesel-sqlite`,
 //! `diesel-postgres`, `diesel-mysql`).
 
-mod capabilities;
 mod common;
 
 #[cfg(feature = "diesel-mysql")]

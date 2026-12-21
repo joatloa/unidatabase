@@ -1,19 +1,17 @@
 //! The same behavioural suite, run against every SQLite adapter.
 
-use unidatabase::{
-    DatabaseValue, ErrorKind, Transactionable,
-    capabilities::{Insertable, RawExecutable, Searchable},
-};
-use uniquery::{
-    builder::{InsertQueryBuilder, SelectQueryBuilder},
-    node::{expression::Operator, reference::col, value::val},
-};
-
 macro_rules! sqlite_adapter_tests {
     ($module:ident, $feature:literal, $pool:ty, $error:ty, $make_pool:path) => {
         #[cfg(feature = $feature)]
         mod $module {
-            use super::*;
+            use unidatabase::{
+                DatabaseValue, ErrorKind, Transactionable,
+                capabilities::{Insertable, RawExecutable, Searchable},
+            };
+            use uniquery::{
+                builder::{InsertQueryBuilder, SelectQueryBuilder},
+                node::{expression::Operator, reference::col, value::val},
+            };
 
             type Pool = $pool;
             type Error = $error;
