@@ -1,5 +1,7 @@
 //! SQLite adapter built on Diesel Async.
 
+use std::num::NonZeroI64;
+
 use async_trait::async_trait;
 use diesel::{
     SqliteConnection,
@@ -18,8 +20,8 @@ use uniquery::{
 
 use super::{
     driver::{
-        DieselBackend, DieselValueDecode, execute_generic, execute_raw_generic,
-        migration_ids_generic, search_generic,
+        DieselBackend, DieselValueDecode, execute_raw_generic, migration_ids_generic,
+        search_generic, statement,
     },
     error::DieselError,
 };
@@ -45,7 +47,6 @@ pub type DieselSqliteConnection = DieselObject<DieselSqliteRawConnection>;
 impl DieselBackend for DieselSqliteRawConnection {
     type Compiler = SqliteDialect;
     const DIALECT: crate::Dialect = crate::Dialect::Sqlite;
-    const LAST_INSERT_ID_SQL: Option<&'static str> = Some("SELECT last_insert_rowid() AS id");
 
     async fn search_query(
         &mut self,
@@ -60,14 +61,39 @@ impl DieselBackend for DieselSqliteRawConnection {
         node: OperationNode,
         want_insert_id: bool,
     ) -> Result<ExecOutcome, DieselError> {
-        execute_generic::<Self, SqliteDialect, Nullable<Text>, Option<String>>(
-            self,
-            node,
-            want_insert_id,
-            Self::LAST_INSERT_ID_SQL,
-            || None,
-        )
-        .await
+        let query =
+            statement::<Sqlite, SqliteDialect, Nullable<Text>, Option<String>>(node, || None)?;
+
+        // One hop to the blocking thread covers the statement and the id.
+        let outcome = self
+            .spawn_blocking(move |connection| {
+                if want_insert_id {
+                    // Clear the previous id, so that a statement which inserts
+                    // nothing (an upsert that only updates) reports none.
+                    // SAFETY: the handle is live for the closure, and this call
+                    // changes no state that Diesel manages.
+                    unsafe {
+                        connection.with_raw_connection(|raw| {
+                            libsqlite3_sys::sqlite3_set_last_insert_rowid(raw, 0)
+                        })
+                    };
+                }
+
+                let rows_affected = diesel::RunQueryDsl::execute(query, connection)? as u64;
+                let last_insert_id = if want_insert_id && rows_affected > 0 {
+                    connection.last_insert_rowid().map(NonZeroI64::get)
+                } else {
+                    None
+                };
+
+                Ok(ExecOutcome {
+                    rows_affected,
+                    last_insert_id,
+                })
+            })
+            .await?;
+
+        Ok(outcome)
     }
 
     async fn raw_query(&mut self, sql: &str) -> Result<u64, DieselError> {

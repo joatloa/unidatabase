@@ -260,7 +260,9 @@ Each backend is enabled independently. The PostgreSQL adapters expose `Mergeable
 
 ## Performance
 
-The following benchmarks compare native SQLx and Diesel operations against equivalent operations performed through Unidatabase using SQLite.
+The following benchmarks compare native SQLx and Diesel operations against equivalent operations performed through Unidatabase across SQLite, PostgreSQL, and MySQL.
+
+All values represent the central estimates reported by Criterion. Additional latency is calculated as `Unidatabase - Native`, and relative overhead is calculated against native execution. Negative overhead means Unidatabase was faster in that measurement.
 
 ### Query compilation
 
@@ -268,40 +270,48 @@ Measures the time required to compile a Uniquery `SelectQueryNode` into SQL, ind
 
 | Operation | Compilation time |
 |---|---:|
-| SQLite SELECT compilation | 5.77 µs |
+| SQLite SELECT compilation | 6.27 µs |
 
 ### Raw execution
 
 Measures raw SQL execution through each driver, comparing native execution against Unidatabase's adapter.
 
-| Driver | Native | Unidatabase | Additional latency | Relative overhead |
-|---|---:|---:|---:|---:|
-| SQLx | 158.82 µs | 163.09 µs | 4.27 µs | +2.7% |
-| Diesel | 109.21 µs | 109.38 µs | 0.17 µs | +0.2% |
+| Database | Driver | Native | Unidatabase | Additional latency | Relative overhead |
+|---|---|---:|---:|---:|---:|
+| SQLite | SQLx | 173.92 µs | 178.44 µs | +4.52 µs | +2.6% |
+| SQLite | Diesel | 120.63 µs | 123.29 µs | +2.66 µs | +2.2% |
 
 ### Insert operations
 
-Measures the execution of equivalent INSERT operations using native driver queries and Unidatabase's query builder and adapter.
+Measures equivalent INSERT operations using native driver queries and Unidatabase's query builder and adapter. Insert timings include query compilation and execution.
 
-| Driver | Native | Unidatabase | Additional latency | Relative overhead |
-|---|---:|---:|---:|---:|
-| SQLx | 156.87 µs | 173.82 µs | 16.95 µs | +10.8% |
-| Diesel | 117.29 µs | 198.10 µs | 80.81 µs | +68.9% |
+| Database | Driver | Native | Unidatabase | Additional latency | Relative overhead |
+|---|---|---:|---:|---:|---:|
+| SQLite | SQLx | 178.39 µs | 223.57 µs | +45.18 µs | +25.3% |
+| SQLite | Diesel | 121.74 µs | 140.99 µs | +19.25 µs | +15.8% |
+| PostgreSQL | SQLx | 3.709 ms | 3.657 ms | -0.053 ms | -1.4% |
+| PostgreSQL | Diesel | 4.288 ms | 4.414 ms | +0.126 ms | +2.9% |
+| MySQL | SQLx | 7.130 ms | 7.150 ms | +0.020 ms | +0.3% |
+| MySQL | Diesel | 103.10 ms | 102.66 ms | -0.44 ms | -0.4% |
+
+PostgreSQL and MySQL currently return no insert ID through Unidatabase, so their native benchmarks also omit insert ID retrieval, except for MySQL Diesel, where both native and Unidatabase paths execute the additional `SELECT LAST_INSERT_ID()` query.
 
 ### Search operations
 
-Measures the execution of equivalent SELECT operations, including fetching and decoding the resulting rows.
+Measures SELECT execution, including fetching and decoding the resulting rows.
 
-| Driver | Native | Unidatabase | Additional latency | Relative overhead |
-|---|---:|---:|---:|---:|
-| SQLx | 156.58 µs | 181.61 µs | 25.03 µs | +16.0% |
-| Diesel | 115.47 µs | 140.99 µs | 25.52 µs | +22.1% |
+| Database | Driver | Native | Unidatabase | Additional latency | Relative overhead |
+|---|---|---:|---:|---:|---:|
+| SQLite | SQLx | 165.57 µs | 194.66 µs | +29.09 µs | +17.6% |
+| SQLite | Diesel | 128.36 µs | 154.58 µs | +26.22 µs | +20.4% |
 
-All measurements are in microseconds (µs). Values represent the central estimates reported by Criterion. Relative overhead is calculated against native execution.
+### Benchmark environment
 
-The benchmarks use in-memory SQLite databases. Pool acquisition is included in execution timings, while database setup is performed outside timed iterations. Query compilation is measured separately; insert and search timings include Unidatabase's query compilation and execution.
+Benchmarks were run using SQLite, PostgreSQL, and MySQL with their respective SQLx and Diesel adapters.
 
-Benchmark results are specific to the machine and environment used for testing and should not be treated as universal performance guarantees.
+SQLite benchmarks use in-memory databases, while PostgreSQL and MySQL run in local Docker containers.
+
+Benchmark results are specific to the hardware, software, database configuration, and runtime environment used during testing. System load and background processes can also influence measurements, so results should be treated as indicative rather than universal performance guarantees.
 
 ## License
 

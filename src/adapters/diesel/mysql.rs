@@ -6,7 +6,10 @@ use diesel::{
     mysql::{Mysql, MysqlType, MysqlValue},
     sql_types::{BigInt, Double, Nullable, Text},
 };
-use diesel_async::pooled_connection::deadpool::{Object as DieselObject, Pool as DieselPool};
+use diesel_async::{
+    RunQueryDsl as _,
+    pooled_connection::deadpool::{Object as DieselObject, Pool as DieselPool},
+};
 use uniquery::{
     compiler::MysqlDialect,
     node::{OperationNode, query::SelectQueryNode},
@@ -14,8 +17,8 @@ use uniquery::{
 
 use super::{
     driver::{
-        DieselBackend, DieselDriver, DieselValueDecode, execute_generic, execute_raw_generic,
-        migration_ids_generic, search_generic,
+        DieselBackend, DieselDriver, DieselValueDecode, RawDynamicRow, execute_generic,
+        execute_raw_generic, migration_ids_generic, search_generic,
     },
     error::DieselError,
 };
@@ -45,7 +48,6 @@ pub type DieselMySqlConnection = DieselObject<DieselMySqlRawConnection>;
 impl DieselBackend for DieselMySqlRawConnection {
     type Compiler = MysqlDialect;
     const DIALECT: crate::Dialect = crate::Dialect::MySql;
-    const LAST_INSERT_ID_SQL: Option<&'static str> = Some("SELECT LAST_INSERT_ID() AS id");
 
     async fn search_query(
         &mut self,
@@ -60,14 +62,30 @@ impl DieselBackend for DieselMySqlRawConnection {
         node: OperationNode,
         want_insert_id: bool,
     ) -> Result<ExecOutcome, DieselError> {
-        execute_generic::<Self, MysqlDialect, Nullable<Text>, Option<String>>(
+        let mut outcome = execute_generic::<Self, MysqlDialect, Nullable<Text>, Option<String>>(
             self,
             node,
-            want_insert_id,
-            Self::LAST_INSERT_ID_SQL,
             || None,
         )
-        .await
+        .await?;
+
+        // `AsyncMysqlConnection` does not expose the id from the server's reply,
+        // so it has to be queried.
+        if want_insert_id && outcome.rows_affected > 0 {
+            let rows: Vec<RawDynamicRow> = diesel::sql_query("SELECT LAST_INSERT_ID() AS id")
+                .load(self)
+                .await?;
+            outcome.last_insert_id =
+                rows.iter()
+                    .flatten()
+                    .find_map(|field| match field.value.as_ref() {
+                        // Zero means no AUTO_INCREMENT value was generated.
+                        Some(DatabaseValue::Int(id)) if *id != 0 => Some(*id),
+                        _ => None,
+                    });
+        }
+
+        Ok(outcome)
     }
 
     async fn raw_query(&mut self, sql: &str) -> Result<u64, DieselError> {

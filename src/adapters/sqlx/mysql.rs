@@ -97,7 +97,10 @@ impl SqlxBackend for MySql {
     }
 
     fn last_insert_id(result: &Self::QueryResult) -> Option<i64> {
-        i64::try_from(result.last_insert_id()).ok()
+        // Zero means no AUTO_INCREMENT value was generated.
+        i64::try_from(result.last_insert_id())
+            .ok()
+            .filter(|id| *id != 0)
     }
 
     async fn search_query(

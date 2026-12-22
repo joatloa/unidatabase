@@ -73,7 +73,19 @@ impl SqlxBackend for Sqlite {
         node: OperationNode,
         want_insert_id: bool,
     ) -> Result<ExecOutcome, SqlxError> {
-        execute_on::<Sqlite>(connection, node, want_insert_id).await
+        if want_insert_id {
+            // Clear the previous id, so that a statement which inserts nothing
+            // (an upsert that only updates) reports none.
+            let mut handle = connection.lock_handle().await?;
+            // SAFETY: the lock gives exclusive access to a live handle.
+            unsafe {
+                libsqlite3_sys::sqlite3_set_last_insert_rowid(handle.as_raw_handle().as_ptr(), 0)
+            };
+        }
+
+        let mut outcome = execute_on::<Sqlite>(connection, node, want_insert_id).await?;
+        outcome.last_insert_id = outcome.last_insert_id.filter(|id| *id != 0);
+        Ok(outcome)
     }
 
     async fn raw_query(connection: &mut Self::Connection, sql: &str) -> Result<u64, SqlxError> {

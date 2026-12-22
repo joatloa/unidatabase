@@ -28,7 +28,7 @@ pub(crate) trait SqlxBackend:
     Database<Connection: Connection<Database = Self>> + Sync
 {
     /// Uniquery dialect used to compile operations for this backend.
-    type Compiler: SqlCompiler + Default;
+    type Compiler: SqlCompiler;
     const DIALECT: Dialect;
     /// Driver value bound for SQL `NULL` parameters.
     type Null: Send + 'static;

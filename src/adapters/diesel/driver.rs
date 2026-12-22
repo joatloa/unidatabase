@@ -122,7 +122,7 @@ where
         + HasSqlType<Double>
         + HasSqlType<Text>
         + HasSqlType<Binary>,
-    D: SqlCompiler + Default,
+    D: SqlCompiler,
     NullSql: diesel::sql_types::SqlType + Send + 'static,
     Null: ToSql<NullSql, C::Backend> + Send + 'static,
     bool: ToSql<Bool, C::Backend> + Send + 'static,
@@ -141,39 +141,40 @@ where
     Ok(rows.into_iter().map(map_row).collect())
 }
 
-/// Runs the last-insert-id query through Diesel Async on the given connection.
-pub(crate) async fn last_insert_id_generic<C>(
-    connection: &mut C,
-    last_insert_sql: Option<&'static str>,
-) -> Result<Option<i64>, DieselError>
+/// Compiles `node` and binds its parameters into a boxed Diesel query.
+pub(crate) fn statement<DB, D, NullSql, Null>(
+    node: OperationNode,
+    null: impl Fn() -> Null,
+) -> Result<BoxedSqlQuery<'static, DB, SqlQuery>, DieselError>
 where
-    C: AsyncConnectionCore + Send,
-    C::Backend: Backend + 'static,
-    SqlQuery: QueryFragment<C::Backend> + QueryId + Send,
-    for<'q> SqlQuery: LoadQuery<'q, C, RawDynamicRow>,
+    DB: Backend
+        + 'static
+        + HasSqlType<NullSql>
+        + HasSqlType<Bool>
+        + HasSqlType<BigInt>
+        + HasSqlType<Double>
+        + HasSqlType<Text>
+        + HasSqlType<Binary>,
+    D: SqlCompiler,
+    NullSql: diesel::sql_types::SqlType + Send + 'static,
+    Null: ToSql<NullSql, DB> + Send + 'static,
+    bool: ToSql<Bool, DB> + Send + 'static,
+    i64: ToSql<BigInt, DB> + Send + 'static,
+    f64: ToSql<Double, DB> + Send + 'static,
+    String: ToSql<Text, DB> + Send + 'static,
+    Vec<u8>: ToSql<Binary, DB> + Send + 'static,
 {
-    match last_insert_sql {
-        Some(sql) => {
-            let rows: Vec<RawDynamicRow> = diesel::sql_query(sql).load(connection).await?;
-            Ok(rows
-                .iter()
-                .flatten()
-                .find_map(|field| match field.value.as_ref() {
-                    Some(DatabaseValue::Int(id)) => Some(*id),
-                    _ => None,
-                }))
-        }
-        None => Ok(None),
-    }
+    let compiled = compile_dialect::<D, DieselError>(node)?;
+    let params = database_params::<DieselError>(compiled.parameters)?;
+    Ok(bind_all::<DB, NullSql, Null>(compiled.sql, params, null))
 }
 
+#[cfg(any(feature = "diesel-postgres", feature = "diesel-mysql"))]
 /// Compiles and runs a non-query statement through Diesel Async over a generic
-/// connection.
+/// connection. It reports no insert id; retrieving one is backend-specific.
 pub(crate) async fn execute_generic<C, D, NullSql, Null>(
     connection: &mut C,
     node: OperationNode,
-    want_insert_id: bool,
-    last_insert_sql: Option<&'static str>,
     null: impl Fn() -> Null,
 ) -> Result<ExecOutcome, DieselError>
 where
@@ -186,7 +187,7 @@ where
         + HasSqlType<Double>
         + HasSqlType<Text>
         + HasSqlType<Binary>,
-    D: SqlCompiler + Default,
+    D: SqlCompiler,
     NullSql: diesel::sql_types::SqlType + Send + 'static,
     Null: ToSql<NullSql, C::Backend> + Send + 'static,
     bool: ToSql<Bool, C::Backend> + Send + 'static,
@@ -196,23 +197,13 @@ where
     Vec<u8>: ToSql<Binary, C::Backend> + Send + 'static,
     BoxedSqlQuery<'static, C::Backend, SqlQuery>:
         QueryFragment<C::Backend> + QueryId + Send + ExecuteDsl<C>,
-    SqlQuery: QueryFragment<C::Backend> + QueryId + Send,
-    for<'q> SqlQuery: LoadQuery<'q, C, RawDynamicRow>,
 {
-    let compiled = compile_dialect::<D, DieselError>(node)?;
-    let params = database_params::<DieselError>(compiled.parameters)?;
-    let query = bind_all::<C::Backend, NullSql, Null>(compiled.sql, params, null);
-
+    let query = statement::<C::Backend, D, NullSql, Null>(node, null)?;
     let rows_affected = query.execute(connection).await? as u64;
-    let last_insert_id = if want_insert_id && rows_affected > 0 {
-        last_insert_id_generic(connection, last_insert_sql).await?
-    } else {
-        None
-    };
 
     Ok(ExecOutcome {
         rows_affected,
-        last_insert_id,
+        last_insert_id: None,
     })
 }
 
@@ -247,10 +238,8 @@ pub(crate) trait DieselBackend:
     AsyncConnection + AsyncConnectionCore + Send + Sized + 'static
 {
     /// Uniquery dialect used to compile operations for this backend.
-    type Compiler: SqlCompiler + Default;
+    type Compiler: SqlCompiler;
     const DIALECT: Dialect;
-    /// SQL that returns the last generated id on the same connection, if any.
-    const LAST_INSERT_ID_SQL: Option<&'static str>;
 
     /// Compiles and runs a `SELECT` on this connection.
     async fn search_query(&mut self, node: SelectQueryNode)

@@ -22,9 +22,9 @@ async-trait = "0.1"
 sqlx = { version = "0.8", optional = true, default-features = false, features = ["runtime-tokio-rustls"] }
 
 # Diesel Async
-diesel = { version = "2.3.14", optional = true, default-features = false }
-diesel-async = { version = "0.9.2", optional = true, default-features = false, features = ["deadpool"] }
-diesel-dynamic-schema = { version = "0.2.4", optional = true, default-features = false }
+diesel = { version = "2.4.1", optional = true, default-features = false, features = ["std"] }
+diesel-async = { version = "0.10.1", optional = true, default-features = false, features = ["deadpool"] }
+diesel-dynamic-schema = { version = "0.3", optional = true, default-features = false }
 libsqlite3-sys = { version = "0.30", optional = true, features = ["bundled"] }
 
 [dev-dependencies]
@@ -32,7 +32,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 criterion = { version = "0.5.1", features = ["async_tokio"] }
 
 [features]
-default = []
+default = ["full"]
 
 # Adapters
 sqlx = ["dep:sqlx"]
@@ -41,7 +41,7 @@ diesel = ["dep:diesel", "dep:diesel-async", "dep:diesel-dynamic-schema"]
 # SQLx backends
 sqlx-mysql = ["sqlx", "sqlx/mysql", "sqlx/json"]
 sqlx-postgres = ["sqlx", "sqlx/postgres"]
-sqlx-sqlite = ["sqlx", "sqlx/sqlite"]
+sqlx-sqlite = ["sqlx", "sqlx/sqlite", "dep:libsqlite3-sys"]
 sqlx-all = ["sqlx-mysql", "sqlx-postgres", "sqlx-sqlite"]
 
 # Diesel Async backends
@@ -62,3 +62,13 @@ required-features = ["sqlx-sqlite"]
 name = "sqlite"
 harness = false
 required-features = ["sqlx-sqlite", "diesel-sqlite"]
+
+[[bench]]
+name = "mysql"
+harness = false
+required-features = ["sqlx-mysql", "diesel-mysql"]
+
+[[bench]]
+name = "postgres"
+harness = false
+required-features = ["sqlx-postgres", "diesel-postgres"]

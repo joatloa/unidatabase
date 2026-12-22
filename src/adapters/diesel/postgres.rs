@@ -71,7 +71,6 @@ impl ToSql<PgUnknown, Pg> for PgNull {
 impl DieselBackend for DieselPostgresRawConnection {
     type Compiler = PostgresDialect;
     const DIALECT: crate::Dialect = crate::Dialect::Postgres;
-    const LAST_INSERT_ID_SQL: Option<&'static str> = None;
 
     async fn search_query(
         &mut self,
@@ -83,16 +82,11 @@ impl DieselBackend for DieselPostgresRawConnection {
     async fn execute_query(
         &mut self,
         node: OperationNode,
-        want_insert_id: bool,
+        _want_insert_id: bool,
     ) -> Result<ExecOutcome, DieselError> {
-        execute_generic::<Self, PostgresDialect, PgUnknown, PgNull>(
-            self,
-            node,
-            want_insert_id,
-            Self::LAST_INSERT_ID_SQL,
-            || PgNull,
-        )
-        .await
+        // PostgreSQL has no connection-level insert id. Reading one needs
+        // `RETURNING <column>`, and the insert node does not name that column.
+        execute_generic::<Self, PostgresDialect, PgUnknown, PgNull>(self, node, || PgNull).await
     }
 
     async fn raw_query(&mut self, sql: &str) -> Result<u64, DieselError> {
