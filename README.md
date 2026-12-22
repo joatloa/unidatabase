@@ -23,6 +23,7 @@ This allows reusable libraries to depend on common abstractions while applicatio
 - [Quick start](#quick-start)
 - [Building database-agnostic libraries](#building-database-agnostic-libraries)
 - [Backend support](#backend-support)
+- [Performance](#performance)
 - [Examples](#examples)
 
 ## Why Unidatabase?
@@ -267,7 +268,7 @@ Measures the time required to compile a Uniquery `SelectQueryNode` into SQL, ind
 
 | Operation | Compilation time |
 |---|---:|
-| SQLite SELECT compilation | 6.67 µs |
+| SQLite SELECT compilation | 5.77 µs |
 
 ### Raw execution
 
@@ -275,8 +276,8 @@ Measures raw SQL execution through each driver, comparing native execution again
 
 | Driver | Native | Unidatabase | Additional latency | Relative overhead |
 |---|---:|---:|---:|---:|
-| SQLx | 167.37 µs | 175.93 µs | 8.56 µs | +5.1% |
-| Diesel | 113.74 µs | 148.58 µs | 34.84 µs | +30.6% |
+| SQLx | 158.82 µs | 163.09 µs | 4.27 µs | +2.7% |
+| Diesel | 109.21 µs | 109.38 µs | 0.17 µs | +0.2% |
 
 ### Insert operations
 
@@ -284,8 +285,8 @@ Measures the execution of equivalent INSERT operations using native driver queri
 
 | Driver | Native | Unidatabase | Additional latency | Relative overhead |
 |---|---:|---:|---:|---:|
-| SQLx | 185.87 µs | 212.75 µs | 26.88 µs | +14.5% |
-| Diesel | 123.19 µs | 212.65 µs | 89.46 µs | +72.6% |
+| SQLx | 156.87 µs | 173.82 µs | 16.95 µs | +10.8% |
+| Diesel | 117.29 µs | 198.10 µs | 80.81 µs | +68.9% |
 
 ### Search operations
 
@@ -293,10 +294,10 @@ Measures the execution of equivalent SELECT operations, including fetching and d
 
 | Driver | Native | Unidatabase | Additional latency | Relative overhead |
 |---|---:|---:|---:|---:|
-| SQLx | 174.77 µs | 206.43 µs | 31.66 µs | +18.1% |
-| Diesel | 124.46 µs | 153.62 µs | 29.16 µs | +23.4% |
+| SQLx | 156.58 µs | 181.61 µs | 25.03 µs | +16.0% |
+| Diesel | 115.47 µs | 140.99 µs | 25.52 µs | +22.1% |
 
-All measurements are in microseconds (µs). Values represent the central estimates reported by Criterion.
+All measurements are in microseconds (µs). Values represent the central estimates reported by Criterion. Relative overhead is calculated against native execution.
 
 The benchmarks use in-memory SQLite databases. Pool acquisition is included in execution timings, while database setup is performed outside timed iterations. Query compilation is measured separately; insert and search timings include Unidatabase's query compilation and execution.
 
