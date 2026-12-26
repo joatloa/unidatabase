@@ -1,0 +1,292 @@
+//! Queries: search, insert, update, delete and merge.
+
+use std::future::Future;
+
+use crate::{
+    DecodeError,
+    interface::{
+        CompileError, Compiled, Context, DeleteResult, Driver, DynamicRow, FromRow, InsertResult,
+        MergeResult, SupportsMerge, Target, UpdateResult,
+    },
+};
+
+/// Converts fetched rows into the requested type.
+pub(super) fn decode<R: FromRow, E: From<DecodeError>>(rows: Vec<DynamicRow>) -> Result<Vec<R>, E> {
+    rows.into_iter()
+        .map(|row| R::from_row(row).map_err(E::from))
+        .collect()
+}
+
+// -------------------- Search --------------------
+
+/// Runs statements that read rows.
+///
+/// # Examples
+///
+/// ```
+/// use unidatabase::{ExecuteSearch, SqlTarget, params};
+///
+/// async fn name_of<D>(db: &mut D, id: i64) -> Result<Vec<(String,)>, D::Error>
+/// where
+///     D: ExecuteSearch,
+///     D::Target: SqlTarget,
+/// {
+///     db.execute_search(("SELECT name FROM users WHERE id = $1", params![id]))
+///         .await
+/// }
+/// ```
+pub trait ExecuteSearch: Context {
+    /// Runs the statement and converts every row into `R`.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the statement fails or a row is not an `R`.
+    fn execute_search<R: FromRow>(
+        &mut self,
+        statement: impl Into<Compiled<Self>> + Send,
+    ) -> impl Future<Output = Result<Vec<R>, Self::Error>> + Send;
+}
+
+impl<D: Driver> ExecuteSearch for D {
+    fn execute_search<R: FromRow>(
+        &mut self,
+        statement: impl Into<Compiled<Self>> + Send,
+    ) -> impl Future<Output = Result<Vec<R>, Self::Error>> + Send {
+        let statement = statement.into();
+        async move { decode(self.fetch(statement).await?) }
+    }
+}
+
+/// A query that reads rows from a database of kind `T`.
+///
+/// # Examples
+///
+/// A custom query type:
+///
+/// ```
+/// use unidatabase::{CompileError, Searchable, SqlTarget, Statement, params};
+///
+/// struct UserById(i64);
+///
+/// impl<T: SqlTarget> Searchable<T> for UserById {
+///     fn into_compiled(self) -> Result<Statement, CompileError> {
+///         let placeholder = match T::DIALECT {
+///             unidatabase::Dialect::Postgres => "$1",
+///             _ => "?",
+///         };
+///         let sql = format!("SELECT * FROM users WHERE id = {placeholder}");
+///         Ok(Statement::new(sql, params![self.0]))
+///     }
+/// }
+/// ```
+pub trait Searchable<T: Target>: Sized {
+    /// Compiles the query for `T`.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the query cannot be expressed for `T`.
+    fn into_compiled(self) -> Result<T::Compiled, CompileError>;
+
+    /// Like [`into_compiled`](Self::into_compiled), taking the target from
+    /// `executor`. Use it to compile first and execute afterwards.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the statement cannot be expressed for `T`.
+    fn compile_for(
+        self,
+        _executor: &(impl Context<Target = T> + ?Sized),
+    ) -> Result<T::Compiled, CompileError> {
+        self.into_compiled()
+    }
+
+    /// Compiles the query and runs it on `executor`.
+    ///
+    /// # Errors
+    ///
+    /// Fails if compilation, execution or row conversion fails.
+    fn execute<R: FromRow, E: ExecuteSearch<Target = T>>(
+        self,
+        executor: &mut E,
+    ) -> impl Future<Output = Result<Vec<R>, E::Error>> + Send {
+        let compiled = self.into_compiled();
+        async move { executor.execute_search(compiled?).await }
+    }
+}
+
+// -------------------- Writes --------------------
+
+/// Defines the executor and input traits of a statement that changes rows.
+macro_rules! write_capability {
+    (
+        $(#[$executor_doc:meta])* executor $Executor:ident,
+        $(#[$input_doc:meta])* input $Input:ident,
+        run $execute:ident, returning $returning:ident,
+        primitive $primitive:ident, result $Output:ty, wrap $wrap:expr
+        $(, requires $Feature:ident)?
+    ) => {
+        $(#[$executor_doc])*
+        pub trait $Executor: Context {
+            /// Runs the statement and reports what changed. Rows produced by a
+            /// `RETURNING` clause are discarded.
+            ///
+            /// # Errors
+            ///
+            /// Fails if the statement fails.
+            fn $execute(
+                &mut self,
+                statement: impl Into<Compiled<Self>> + Send,
+            ) -> impl Future<Output = Result<$Output, Self::Error>> + Send;
+
+            /// Runs a statement with a `RETURNING` clause and converts every
+            /// returned row into `R`.
+            ///
+            /// # Errors
+            ///
+            /// Fails if the statement fails or a row is not an `R`. The
+            /// statement has already taken effect when conversion fails, unless
+            /// it ran in a transaction that is rolled back.
+            fn $returning<R: FromRow>(
+                &mut self,
+                statement: impl Into<Compiled<Self>> + Send,
+            ) -> impl Future<Output = Result<Vec<R>, Self::Error>> + Send;
+        }
+
+        impl<D: Driver> $Executor for D
+        $(where D::Target: $Feature)?
+        {
+            fn $execute(
+                &mut self,
+                statement: impl Into<Compiled<Self>> + Send,
+            ) -> impl Future<Output = Result<$Output, Self::Error>> + Send {
+                let statement = statement.into();
+                async move { self.$primitive(statement).await.map($wrap) }
+            }
+
+            fn $returning<R: FromRow>(
+                &mut self,
+                statement: impl Into<Compiled<Self>> + Send,
+            ) -> impl Future<Output = Result<Vec<R>, Self::Error>> + Send {
+                let statement = statement.into();
+                async move { decode(self.fetch(statement).await?) }
+            }
+        }
+
+        $(#[$input_doc])*
+        pub trait $Input<T: Target>: Sized {
+            /// Compiles the statement for `T`.
+            ///
+            /// # Errors
+            ///
+            /// Fails if the statement cannot be expressed for `T`.
+            fn into_compiled(self) -> Result<T::Compiled, CompileError>;
+
+            /// Like [`into_compiled`](Self::into_compiled), taking the target from
+            /// `executor`. Use it to compile first and execute afterwards.
+            ///
+            /// # Errors
+            ///
+            /// Fails if the statement cannot be expressed for `T`.
+            fn compile_for(
+                self,
+                _executor: &(impl Context<Target = T> + ?Sized),
+            ) -> Result<T::Compiled, CompileError> {
+                self.into_compiled()
+            }
+
+            /// Compiles the statement and runs it on `executor`.
+            ///
+            /// # Errors
+            ///
+            /// Fails if compilation or execution fails.
+            fn execute<E: $Executor<Target = T>>(
+                self,
+                executor: &mut E,
+            ) -> impl Future<Output = Result<$Output, E::Error>> + Send {
+                let compiled = self.into_compiled();
+                async move { executor.$execute(compiled?).await }
+            }
+
+            /// Compiles the statement, runs it on `executor` and returns the
+            /// rows of its `RETURNING` clause.
+            ///
+            /// # Errors
+            ///
+            /// Fails if compilation, execution or row conversion fails.
+            fn execute_returning<R: FromRow, E: $Executor<Target = T>>(
+                self,
+                executor: &mut E,
+            ) -> impl Future<Output = Result<Vec<R>, E::Error>> + Send {
+                let compiled = self.into_compiled();
+                async move { executor.$returning(compiled?).await }
+            }
+        }
+    };
+}
+
+write_capability! {
+    /// Runs `INSERT` statements.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use unidatabase::{ExecuteInsert, Postgres, params};
+    ///
+    /// async fn create<D>(db: &mut D, name: &str) -> Result<Vec<(i64,)>, D::Error>
+    /// where
+    ///     D: ExecuteInsert<Target = Postgres>,
+    /// {
+    ///     let sql = "INSERT INTO users (name) VALUES ($1) RETURNING id";
+    ///     db.execute_insert_returning((sql, params![name])).await
+    /// }
+    /// ```
+    executor ExecuteInsert,
+    /// A statement that inserts rows into a database of kind `T`.
+    input Insertable,
+    run execute_insert, returning execute_insert_returning,
+    primitive insert, result InsertResult, wrap |result| result
+}
+
+write_capability! {
+    /// Runs `UPDATE` statements.
+    executor ExecuteUpdate,
+    /// A statement that updates rows in a database of kind `T`.
+    input Updatable,
+    run execute_update, returning execute_update_returning,
+    primitive run, result UpdateResult,
+    wrap |rows_affected| UpdateResult { rows_affected }
+}
+
+write_capability! {
+    /// Runs `DELETE` statements.
+    executor ExecuteDelete,
+    /// A statement that deletes rows from a database of kind `T`.
+    input Deletable,
+    run execute_delete, returning execute_delete_returning,
+    primitive run, result DeleteResult,
+    wrap |rows_affected| DeleteResult { rows_affected }
+}
+
+write_capability! {
+    /// Runs `MERGE` statements.
+    ///
+    /// Drivers have this capability only if their target is
+    /// [`SupportsMerge`]:
+    ///
+    /// ```compile_fail
+    /// use unidatabase::{ExecuteMerge, Sqlite};
+    ///
+    /// fn needs_merge<D: ExecuteMerge>() {}
+    ///
+    /// fn check<D: unidatabase::Driver<Target = Sqlite>>() {
+    ///     needs_merge::<D>();
+    /// }
+    /// ```
+    executor ExecuteMerge,
+    /// A `MERGE` statement for a database of kind `T`.
+    input Mergeable,
+    run execute_merge, returning execute_merge_returning,
+    primitive run, result MergeResult,
+    wrap |rows_affected| MergeResult { rows_affected },
+    requires SupportsMerge
+}

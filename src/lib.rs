@@ -43,10 +43,7 @@
 #![deny(missing_docs)]
 
 pub mod adapters;
-pub mod data;
-pub mod error;
-pub mod interface;
+pub mod builders;
 
-pub use data::*;
-pub use error::*;
+pub mod interface;
 pub use interface::*;

@@ -1,0 +1,268 @@
+//! Result rows and their conversion into application types.
+
+use crate::interface::{DecodeError, Value};
+
+/// Metadata of one result column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnInfo {
+    /// The column name or alias.
+    pub name: String,
+    /// The database's type name, if the driver reports it.
+    pub type_name: Option<String>,
+    /// Whether the column is nullable, if the driver reports it.
+    pub nullable: Option<bool>,
+}
+
+impl ColumnInfo {
+    /// Creates metadata that carries only a name.
+    pub fn named(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            type_name: None,
+            nullable: None,
+        }
+    }
+}
+
+/// An owned result row whose shape is known only at run time.
+///
+/// # Examples
+///
+/// ```
+/// use unidatabase::{ColumnInfo, DynamicRow, Value};
+///
+/// let row = DynamicRow::new(
+///     vec![ColumnInfo::named("id"), ColumnInfo::named("name")],
+///     vec![Value::Int(7), Value::Text("Ada".into())],
+/// );
+///
+/// assert_eq!(row.try_get::<i64>("id")?, 7);
+/// assert_eq!(row.get("name"), Some(&Value::Text("Ada".into())));
+/// assert!(row.try_get::<i64>("missing").is_err());
+/// # Ok::<(), unidatabase::DecodeError>(())
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct DynamicRow {
+    columns: Vec<ColumnInfo>,
+    values: Vec<Value>,
+}
+
+impl DynamicRow {
+    /// Creates a row from parallel columns and values.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the two differ in length.
+    pub fn new(columns: Vec<ColumnInfo>, values: Vec<Value>) -> Self {
+        assert_eq!(columns.len(), values.len(), "column/value count mismatch");
+        Self { columns, values }
+    }
+
+    /// The columns, in result order.
+    pub fn columns(&self) -> &[ColumnInfo] {
+        &self.columns
+    }
+
+    /// The values, in column order.
+    pub fn values(&self) -> &[Value] {
+        &self.values
+    }
+
+    /// Takes the row apart without copying.
+    pub fn into_parts(self) -> (Vec<ColumnInfo>, Vec<Value>) {
+        (self.columns, self.values)
+    }
+
+    /// The value of the first column with this name.
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        let index = self.columns.iter().position(|column| column.name == name)?;
+        self.values.get(index)
+    }
+
+    /// Decodes the value of the first column with this name.
+    ///
+    /// # Errors
+    ///
+    /// Fails if there is no such column or its value is not a `T`.
+    pub fn try_get<T: FromValue>(&self, name: &str) -> Result<T, DecodeError> {
+        let value = self
+            .get(name)
+            .ok_or_else(|| DecodeError::new(format!("no column named `{name}`")))?;
+        T::from_value(value.clone())
+            .map_err(|error| DecodeError::new(format!("column `{name}`: {error}")))
+    }
+}
+
+/// Decodes a single [`Value`].
+///
+/// Implemented for `bool`, `i32`, `i64`, `u64`, `f64`, `String`, `Vec<u8>`,
+/// [`Value`] itself and `Option` of any of these. `NULL` decodes only into an
+/// `Option` or a `Value`.
+pub trait FromValue: Sized {
+    /// Converts the value.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the value has the wrong type or is out of range.
+    fn from_value(value: Value) -> Result<Self, DecodeError>;
+}
+
+fn mismatch(expected: &str, found: &Value) -> DecodeError {
+    let found = match found.value_type() {
+        _ if found.is_null() => "NULL".to_owned(),
+        Some(kind) => format!("{kind:?}"),
+        None => "unknown".to_owned(),
+    };
+    DecodeError::new(format!("expected {expected}, found {found}"))
+}
+
+impl FromValue for Value {
+    fn from_value(value: Value) -> Result<Self, DecodeError> {
+        Ok(value)
+    }
+}
+
+impl<T: FromValue> FromValue for Option<T> {
+    fn from_value(value: Value) -> Result<Self, DecodeError> {
+        if value.is_null() {
+            Ok(None)
+        } else {
+            T::from_value(value).map(Some)
+        }
+    }
+}
+
+/// Booleans also decode from the integers 0 and 1, which is how SQLite and
+/// MySQL commonly store them.
+impl FromValue for bool {
+    fn from_value(value: Value) -> Result<Self, DecodeError> {
+        match value {
+            Value::Bool(v) => Ok(v),
+            Value::Int(0) | Value::UInt(0) => Ok(false),
+            Value::Int(1) | Value::UInt(1) => Ok(true),
+            other => Err(mismatch("a boolean", &other)),
+        }
+    }
+}
+
+macro_rules! from_integer {
+    ($($rust:ty),*) => {$(
+        impl FromValue for $rust {
+            fn from_value(value: Value) -> Result<Self, DecodeError> {
+                let out_of_range = || DecodeError::new(concat!("out of range for ", stringify!($rust)));
+                match value {
+                    Value::Int(v) => <$rust>::try_from(v).ok().ok_or_else(out_of_range),
+                    Value::UInt(v) => <$rust>::try_from(v).ok().ok_or_else(out_of_range),
+                    Value::BigInt(v) => <$rust>::try_from(v).ok().ok_or_else(out_of_range),
+                    other => Err(mismatch("an integer", &other)),
+                }
+            }
+        }
+    )*};
+}
+
+from_integer!(i32, i64, u64);
+
+impl FromValue for f64 {
+    fn from_value(value: Value) -> Result<Self, DecodeError> {
+        match value {
+            Value::Float(v) => Ok(v),
+            other => Err(mismatch("a float", &other)),
+        }
+    }
+}
+
+/// Also accepts the variants that hold a text form, such as `Uuid`.
+impl FromValue for String {
+    fn from_value(value: Value) -> Result<Self, DecodeError> {
+        match value {
+            Value::Text(v)
+            | Value::Decimal(v)
+            | Value::Uuid(v)
+            | Value::Json(v)
+            | Value::Date(v)
+            | Value::Time(v)
+            | Value::Timestamp(v)
+            | Value::TimestampTz(v) => Ok(v),
+            other => Err(mismatch("text", &other)),
+        }
+    }
+}
+
+impl FromValue for Vec<u8> {
+    fn from_value(value: Value) -> Result<Self, DecodeError> {
+        match value {
+            Value::Bytes(v) => Ok(v),
+            other => Err(mismatch("bytes", &other)),
+        }
+    }
+}
+
+/// Converts a result row into an application type.
+///
+/// Every method that returns rows is generic over this trait. It is
+/// implemented for [`DynamicRow`] (no conversion) and for tuples of up to eight
+/// [`FromValue`] types, which are matched to columns by position.
+///
+/// # Examples
+///
+/// ```
+/// use unidatabase::{DecodeError, DynamicRow, FromRow};
+///
+/// struct User {
+///     id: i64,
+///     nickname: Option<String>,
+/// }
+///
+/// impl FromRow for User {
+///     fn from_row(row: DynamicRow) -> Result<Self, DecodeError> {
+///         Ok(Self {
+///             id: row.try_get("id")?,
+///             nickname: row.try_get("nickname")?,
+///         })
+///     }
+/// }
+/// ```
+pub trait FromRow: Sized {
+    /// Converts the row.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the row does not have the shape or types `Self` needs.
+    fn from_row(row: DynamicRow) -> Result<Self, DecodeError>;
+}
+
+impl FromRow for DynamicRow {
+    fn from_row(row: DynamicRow) -> Result<Self, DecodeError> {
+        Ok(row)
+    }
+}
+
+macro_rules! from_row_tuple {
+    ($length:literal: $($name:ident)+) => {
+        impl<$($name: FromValue),+> FromRow for ($($name,)+) {
+            fn from_row(row: DynamicRow) -> Result<Self, DecodeError> {
+                let (_, values) = row.into_parts();
+                if values.len() != $length {
+                    return Err(DecodeError::new(format!(
+                        "expected {} columns, found {}",
+                        $length,
+                        values.len()
+                    )));
+                }
+                let mut values = values.into_iter();
+                // The length was checked above, so `next` cannot fail.
+                Ok(($($name::from_value(values.next().unwrap_or(Value::Null(None)))?,)+))
+            }
+        }
+    };
+}
+
+from_row_tuple!(1: A);
+from_row_tuple!(2: A B);
+from_row_tuple!(3: A B C);
+from_row_tuple!(4: A B C D);
+from_row_tuple!(5: A B C D E);
+from_row_tuple!(6: A B C D E F);
+from_row_tuple!(7: A B C D E F G);
+from_row_tuple!(8: A B C D E F G H);

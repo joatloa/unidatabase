@@ -1,104 +1,75 @@
-//! Traits for acquiring and managing execution contexts.
-//!
-//! An *execution context* is anything that can run operations: a pool, a
-//! pooled connection or a transaction. [`Poolable`] turns a pool into a
-//! connection, and [`Transactionable`] turns a connection or pool into a
-//! transaction scope with automatic commit/rollback.
+//! Obtaining connections and running transactions.
 
-use std::pin::Pin;
+use std::{future::Future, pin::Pin};
 
-use async_trait::async_trait;
+use crate::interface::Context;
 
-use crate::Backend;
-
-// -------------------- Pool --------------------
-
-/// Acquires a backend connection from a pool.
-///
-/// The acquired connection should report the same adapter and dialect as the
-/// pool. This trait deliberately makes no assumptions about the
-/// capabilities of that connection; consumers express those requirements
-/// separately.
+/// An executor that hands out dedicated connections.
 ///
 /// # Examples
 ///
-/// Acquire a connection from any pool, then require only the capability that
-/// is needed:
-///
 /// ```
-/// use unidatabase::{Poolable, capabilities::RawExecutable};
+/// use unidatabase::{ExecuteSql, Poolable, SqlTarget};
 ///
-/// async fn run_setup<P>(pool: &P, sql: &str) -> Result<u64, P::Error>
+/// async fn setup<P>(pool: &P) -> Result<u64, P::Error>
 /// where
 ///     P: Poolable,
-///     P::Connection: RawExecutable<Error = P::Error>,
+///     P::Target: SqlTarget,
+///     P::Connection: ExecuteSql,
 /// {
 ///     let mut connection = pool.acquire().await?;
-///     connection.execute_raw(sql).await
+///     connection.execute_sql("PRAGMA foreign_keys = ON").await
 /// }
 /// ```
-#[async_trait]
-pub trait Poolable: Backend + Send + Sync {
-    /// The connection type handed out by the pool.
-    type Connection: Backend + Send;
-    /// The error returned when a connection cannot be acquired.
-    type Error: std::error::Error + Send + Sync + 'static;
+pub trait Poolable: Context + Sync {
+    /// The connection type handed out.
+    type Connection: Context<Target = Self::Target, Error = Self::Error>;
 
-    /// Waits for and returns a connection from the pool.
-    ///
-    /// The connection is returned to the pool when dropped.
-    async fn acquire(&self) -> Result<Self::Connection, Self::Error>;
+    /// Waits for a connection. Dropping it returns it to the pool.
+    fn acquire(&self) -> impl Future<Output = Result<Self::Connection, Self::Error>> + Send;
 }
 
-// -------------------- Transaction --------------------
-
-/// The boxed future a [`Transactionable::transaction`] callback must return.
-///
-/// It borrows the transaction for `'a`, so the future cannot outlive the
-/// transaction scope. Build it with `Box::pin(async move { ... })`.
+/// The boxed future returned by a transaction callback. Create it with
+/// `Box::pin(async move { ... })`.
 pub type TransactionFuture<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
 
-/// Runs work inside a transaction.
-///
-/// The callback receives a transaction context that reports the same adapter
-/// and dialect as its parent. The implementation commits when the callback
-/// returns `Ok` and rolls back when it returns `Err`.
+/// An executor that can run work atomically.
 ///
 /// # Examples
 ///
-/// Two statements that succeed or fail together. If either statement
-/// returns an error, the transaction is rolled back and nothing is kept:
-///
 /// ```
-/// use unidatabase::{Transactionable, capabilities::RawExecutable};
+/// use unidatabase::{ExecuteSql, SqlTarget, Transactionable};
 ///
 /// async fn seed<D>(db: &mut D) -> Result<u64, D::Error>
 /// where
 ///     D: Transactionable,
-///     D::Transaction: RawExecutable<Error = D::Error>,
+///     D::Target: SqlTarget,
+///     D::Transaction: ExecuteSql,
 /// {
 ///     db.transaction(|tx| {
 ///         Box::pin(async move {
-///             tx.execute_raw("INSERT INTO accounts (balance) VALUES (100)").await?;
-///             tx.execute_raw("INSERT INTO accounts (balance) VALUES (200)").await
+///             tx.execute_sql("INSERT INTO accounts (balance) VALUES (100)").await?;
+///             tx.execute_sql("INSERT INTO accounts (balance) VALUES (200)").await
 ///         })
 ///     })
 ///     .await
 /// }
 /// ```
-#[async_trait]
-pub trait Transactionable: Backend + Send {
-    /// The error type for starting, running, committing or rolling back.
-    type Error: std::error::Error + Send + Sync + 'static;
-    /// The execution context passed to the callback.
-    type Transaction: Backend + Send;
+pub trait Transactionable: Context {
+    /// The executor passed to the callback.
+    type Transaction: Context<Target = Self::Target, Error = Self::Error>;
 
-    /// Begins a transaction, runs `callback` inside it and finishes it.
+    /// Runs `callback` in a transaction, committing if it returns `Ok` and
+    /// rolling back if it returns `Err`.
     ///
-    /// Returns the callback's `Ok` value after a successful commit. If the
-    /// callback returns `Err`, the transaction is rolled back and that error
-    /// is returned. Errors from beginning or committing are also returned.
-    async fn transaction<T, F>(&mut self, callback: F) -> Result<T, Self::Error>
+    /// # Errors
+    ///
+    /// Returns the callback's error, or the error from beginning or finishing
+    /// the transaction.
+    fn transaction<T, F>(
+        &mut self,
+        callback: F,
+    ) -> impl Future<Output = Result<T, Self::Error>> + Send
     where
         T: Send,
         F: Send

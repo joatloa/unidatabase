@@ -14,9 +14,15 @@ categories = ["database", "database-implementations", "asynchronous"]
 all-features = true
 
 [dependencies]
-uniquery = "0.1.2"
 thiserror = "2"
 async-trait = "0.1"
+chrono = { version = "0.4", optional = true, default-features = false, features = ["std"] }
+libsqlite3-sys = { version = "0.30", optional = true, features = ["bundled"] }
+
+# ----- Query Builders
+uniquery = { version = "0.2.0", optional = true }
+
+# ----- Database Backends
 
 # SQLx
 sqlx = { version = "0.8", optional = true, default-features = false, features = ["runtime-tokio-rustls"] }
@@ -25,50 +31,33 @@ sqlx = { version = "0.8", optional = true, default-features = false, features = 
 diesel = { version = "2.4.1", optional = true, default-features = false, features = ["std"] }
 diesel-async = { version = "0.10.1", optional = true, default-features = false, features = ["deadpool"] }
 diesel-dynamic-schema = { version = "0.3", optional = true, default-features = false }
-libsqlite3-sys = { version = "0.30", optional = true, features = ["bundled"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 criterion = { version = "0.5.1", features = ["async_tokio"] }
 
 [features]
-default = ["full"]
+default = ["uniquery-types"]
+
+# Query
+uniquery = ["dep:uniquery"]
+uniquery-types = ["uniquery", "uniquery/chrono", "uniquery/uuid", "uniquery/decimal", "uniquery/json"]
 
 # Adapters
 sqlx = ["dep:sqlx"]
 diesel = ["dep:diesel", "dep:diesel-async", "dep:diesel-dynamic-schema"]
 
 # SQLx backends
-sqlx-mysql = ["sqlx", "sqlx/mysql", "sqlx/json"]
-sqlx-postgres = ["sqlx", "sqlx/postgres"]
+sqlx-mysql = ["sqlx", "sqlx/mysql", "sqlx/json", "sqlx/chrono", "dep:chrono"]
+sqlx-postgres = ["sqlx", "sqlx/postgres", "sqlx/chrono", "dep:chrono"]
 sqlx-sqlite = ["sqlx", "sqlx/sqlite", "dep:libsqlite3-sys"]
 sqlx-all = ["sqlx-mysql", "sqlx-postgres", "sqlx-sqlite"]
 
 # Diesel Async backends
-diesel-mysql = ["diesel", "diesel/mysql", "diesel-async/mysql", "diesel-dynamic-schema/mysql"]
-diesel-postgres = ["diesel", "diesel/postgres", "diesel-async/postgres", "diesel-dynamic-schema/postgres"]
+diesel-mysql = ["diesel", "diesel/mysql", "diesel-async/mysql", "diesel-dynamic-schema/mysql", "diesel/chrono", "dep:chrono"]
+diesel-postgres = ["diesel", "diesel/postgres", "diesel-async/postgres", "diesel-dynamic-schema/postgres", "diesel/chrono", "dep:chrono"]
 diesel-sqlite = ["diesel", "dep:libsqlite3-sys", "diesel/sqlite", "diesel-async/sqlite", "diesel-dynamic-schema/sqlite"]
 diesel-all = ["diesel-mysql", "diesel-postgres", "diesel-sqlite"]
 
 # All adapters and backends
 full = ["sqlx-all", "diesel-all"]
-
-[[example]]
-name = "users"
-path = "examples/users.rs"
-required-features = ["sqlx-sqlite"]
-
-[[bench]]
-name = "sqlite"
-harness = false
-required-features = ["sqlx-sqlite", "diesel-sqlite"]
-
-[[bench]]
-name = "mysql"
-harness = false
-required-features = ["sqlx-mysql", "diesel-mysql"]
-
-[[bench]]
-name = "postgres"
-harness = false
-required-features = ["sqlx-postgres", "diesel-postgres"]

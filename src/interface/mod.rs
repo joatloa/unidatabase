@@ -1,45 +1,76 @@
-//! Backend-independent traits for database execution.
+//! The backend-independent interface: what an executor can do, what can be
+//! executed on it, and the data that crosses the boundary between them.
 //!
-//! This module defines the interfaces that application code and backend
-//! adapters use to interact with databases without depending on a specific
-//! driver.
+//! # Two sides
 //!
-//! # Architecture
+//! **Executors** (connections, pools, transactions) implement the `Execute*`
+//! capabilities, such as [`ExecuteSearch`] or [`ExecuteInsert`]. A capability
+//! takes a compiled statement, runs it and shapes the result.
 //!
-//! * [`capabilities`] defines independent operation traits such as
-//!   [`Searchable`](capabilities::Searchable),
-//!   [`Insertable`](capabilities::Insertable) and
-//!   [`RawExecutable`](capabilities::RawExecutable). Types implement only the
-//!   capabilities they support.
-//! * [`contexts`] defines traits for obtaining and managing execution
-//!   contexts, including [`Poolable`](contexts::Poolable) and
-//!   [`Transactionable`](contexts::Transactionable).
-//! * [`backend`] defines [`Backend`](backend::Backend), which exposes the
-//!   adapter and SQL dialect associated with an execution context.
+//! **Inputs** (query builders, syntax trees) implement the matching `-able`
+//! traits, such as [`Searchable`] or [`Insertable`]. An input compiles itself
+//! for the executor's [`Target`] and delegates to the capability. These traits
+//! exist for ergonomics; they add no ability an executor does not already have.
 //!
-//! These traits are implemented by the bundled adapters and can also be
-//! implemented by custom backends.
+//! That gives three ways to run a query:
 //!
-//! # Backend-agnostic code
+//! ```text
+//! builder.execute(&mut db).await?;                 // through the input
+//! db.execute_search(builder.compile_for(&db)?).await?;   // compile, then pass on
+//! db.execute_search("SELECT * FROM users").await?; // SQL written by hand
+//! ```
 //!
-//! Functions can express their requirements through trait bounds, without
-//! depending on a particular database driver:
+//! # What is not checked
+//!
+//! An executor runs whatever it is given. Nothing verifies that a string passed
+//! to [`execute_search`](ExecuteSearch::execute_search) is a `SELECT`, so a
+//! capability bound states intent and is not a security boundary. Keeping the
+//! statement and the method consistent is the caller's responsibility.
+//!
+//! # Implementing a backend
+//!
+//! An SQL backend implements [`Context`] and the three methods of [`Driver`],
+//! and receives every capability its database supports. A backend that is not
+//! SQL-shaped defines its own [`Target`] and can implement individual
+//! capabilities directly instead.
+//!
+//! # Example
+//!
+//! Application code names only the capabilities it needs:
 //!
 //! ```
-//! use unidatabase::interface::capabilities::RawExecutable;
+//! use unidatabase::{ExecuteInsert, ExecuteSearch, SqlTarget, params};
 //!
-//! async fn enable_foreign_keys<C: RawExecutable>(
-//!     db: &mut C,
-//! ) -> Result<(), C::Error> {
-//!     db.execute_raw("PRAGMA foreign_keys = ON").await?;
-//!     Ok(())
+//! async fn add_user<C>(db: &mut C, name: &str) -> Result<Vec<(i64, String)>, C::Error>
+//! where
+//!     C: ExecuteInsert + ExecuteSearch,
+//!     C::Target: SqlTarget,
+//! {
+//!     db.execute_insert(("INSERT INTO users (name) VALUES (?)", params![name]))
+//!         .await?;
+//!     db.execute_search("SELECT id, name FROM users").await
 //! }
 //! ```
+//!
 
 pub mod backend;
 pub mod capabilities;
 pub mod contexts;
+pub mod driver;
+pub mod error;
+pub mod migration;
+pub mod results;
+pub mod row;
+pub mod statement;
+pub mod value;
 
-pub use backend::{Adapter, Backend, Dialect};
-pub use capabilities::{Migration, Migrator};
-pub use contexts::{Poolable, Transactionable};
+pub use backend::*;
+pub use capabilities::*;
+pub use contexts::*;
+pub use driver::*;
+pub use error::*;
+pub use migration::*;
+pub use results::*;
+pub use row::*;
+pub use statement::*;
+pub use value::*;
