@@ -42,8 +42,8 @@
 
 #![deny(missing_docs)]
 
-pub mod adapters;
-pub mod builders;
+pub mod adapter;
+pub mod builder;
 
 pub mod interface;
 pub use interface::*;

@@ -15,7 +15,6 @@ all-features = true
 
 [dependencies]
 thiserror = "2"
-async-trait = "0.1"
 chrono = { version = "0.4", optional = true, default-features = false, features = ["std"] }
 libsqlite3-sys = { version = "0.30", optional = true, features = ["bundled"] }
 
@@ -61,3 +60,25 @@ diesel-all = ["diesel-mysql", "diesel-postgres", "diesel-sqlite"]
 
 # All adapters and backends
 full = ["sqlx-all", "diesel-all"]
+
+[[bench]]
+name = "diesel"
+path = "benches/adapter/diesel/mod.rs"
+harness = false
+
+[[bench]]
+name = "sqlx"
+path = "benches/adapter/sqlx/mod.rs"
+harness = false
+
+[[test]]
+name = "uniquery"
+path = "tests/builder/uniquery.rs"
+
+[[test]]
+name = "diesel"
+path = "tests/adapter/diesel/mod.rs"
+
+[[test]]
+name = "sqlx"
+path = "tests/adapter/sqlx/mod.rs"
