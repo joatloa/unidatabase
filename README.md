@@ -234,7 +234,7 @@ MySQL commits schema changes implicitly, so neither a transaction nor a failed m
 
 These results come from the benchmarks run on GitHub Actions. Each cell shows the median as `native → Unidatabase`, with the difference relative to native. A negative difference means Unidatabase measured faster. Shared CI runners are noisy, so read small differences as indicative only.
 
-The clearest costs are in some large fetches, such as 10,000 narrow rows on PostgreSQL. Some SQLx SQLite results favour Unidatabase by a wide margin; the benchmarks alone don't show why.
+The clearest costs are in some large fetches, such as 10,000 narrow rows on PostgreSQL. Some large wide-row fetches, with SQLx on SQLite and Diesel on MySQL, favour Unidatabase by a wide margin; the benchmarks alone don't show why.
 
 ### SQLx
 
@@ -261,12 +261,12 @@ The clearest costs are in some large fetches, such as 10,000 narrow rows on Post
 | Fetch 100 narrow rows | 70.5 µs → 83.4 µs (+18%) | 308 µs → 341 µs (+10%) | 315 µs → 336 µs (+6%) |
 | Fetch 10,000 narrow rows | 5.51 ms → 6.66 ms (+21%) | 3.31 ms → 4.73 ms (+43%) | 6.28 ms → 6.78 ms (+8%) |
 | Fetch 1 wide row | 30.1 µs → 31.7 µs (+5%) | 278 µs → 283 µs (+2%) | 229 µs → 234 µs (+2%) |
-| Fetch 100 wide rows | 389 µs → 393 µs (+1%) | 514 µs → 502 µs (-2%) | not measured |
-| Fetch 10,000 wide rows | 52.4 ms → 51.7 ms (-1%) | 19.7 ms → 18.8 ms (-5%) | not measured |
-| Lookup, 1 parameter | 19.6 µs → 20.4 µs (+4%) | 270 µs → 267 µs (-1%) | not measured |
-| Lookup, 50 parameters | 33.8 µs → 36.1 µs (+7%) | 319 µs → 324 µs (+1%) | not measured |
-| Insert, 5 parameters | 22.2 µs → 22.7 µs (+2%) | 273 µs → 272 µs (-0%) | not measured |
-| Insert, 50 parameters | 32.9 µs → 33.4 µs (+1%) | 317 µs → 320 µs (+1%) | not measured |
+| Fetch 100 wide rows | 389 µs → 393 µs (+1%) | 514 µs → 502 µs (-2%) | 682 µs → 522 µs (-24%) |
+| Fetch 10,000 wide rows | 52.4 ms → 51.7 ms (-1%) | 19.7 ms → 18.8 ms (-5%) | 37.2 ms → 24.3 ms (-35%) |
+| Lookup, 1 parameter | 19.6 µs → 20.4 µs (+4%) | 270 µs → 267 µs (-1%) | 203 µs → 208 µs (+3%) |
+| Lookup, 50 parameters | 33.8 µs → 36.1 µs (+7%) | 319 µs → 324 µs (+1%) | 266 µs → 269 µs (+1%) |
+| Insert, 5 parameters | 22.2 µs → 22.7 µs (+2%) | 273 µs → 272 µs (-0%) | 206 µs → 216 µs (+5%) |
+| Insert, 50 parameters | 32.9 µs → 33.4 µs (+1%) | 317 µs → 320 µs (+1%) | 259 µs → 272 µs (+5%) |
 | Transaction, 10 inserts | 237 µs → 242 µs (+2%) | 2.8 ms → 2.77 ms (-1%) | 2.19 ms → 2.14 ms (-2%) |
 | Pool acquire and query | 35.5 µs → 37.4 µs (+5%) | 339 µs → 342 µs (+1%) | 261 µs → 270 µs (+3%) |
 
@@ -285,7 +285,7 @@ Time to decode 10,000 rows, with no database involved:
 | Rows | By hand | Into a tuple | By column name |
 |---|---:|---:|---:|
 | Narrow | 178 µs | 287 µs | 577 µs |
-| Wide | 97.0 µs | not measured | 11.0 ms |
+| Wide | 97.0 µs | - | 11.0 ms |
 
 Looking columns up by name is much slower than the by-hand baseline on wide rows. In hot paths, consider reading values by position.
 
