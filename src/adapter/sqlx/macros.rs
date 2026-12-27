@@ -1,5 +1,14 @@
 //! The trait implementations, which are the same for every SQLx database.
 
+// -------------------- Migration tracking --------------------
+
+pub(crate) const CREATE_MIGRATION_TABLE: &str =
+    "CREATE TABLE IF NOT EXISTS __unidatabase_migrations (id VARCHAR(255) PRIMARY KEY)";
+
+pub(crate) const SELECT_MIGRATIONS: &str = "SELECT id FROM __unidatabase_migrations ORDER BY id";
+
+// -------------------- Trait implementations --------------------
+
 /// Implements the interface for the executors of one database.
 ///
 /// The invoking module must define `fetch`, `run`, `insert` and `run_script`,
@@ -11,12 +20,16 @@ macro_rules! executors {
         target: $Target:ty,
         placeholder: $placeholder:literal,
     ) => {
+        // ----- Capabilities, for each of the four executors
+
         executors!(@one $Database, $Connection, $Target, $placeholder, ::sqlx::Pool<$Database>);
         executors!(@one $Database, $Connection, $Target, $placeholder,
             ::sqlx::pool::PoolConnection<$Database>);
         executors!(@one $Database, $Connection, $Target, $placeholder,
             ::sqlx::Transaction<'_, $Database>);
         executors!(@one $Database, $Connection, $Target, $placeholder, $Connection);
+
+        // ----- Pooling
 
         impl $crate::interface::Poolable for ::sqlx::Pool<$Database> {
             type Connection = ::sqlx::pool::PoolConnection<$Database>;
@@ -28,6 +41,8 @@ macro_rules! executors {
     };
 
     (@one $Database:ty, $Connection:ty, $Target:ty, $placeholder:literal, $Executor:ty) => {
+        // ----- Context
+
         impl $crate::interface::Context for $Executor {
             type Target = $Target;
             type Error = $crate::adapter::sqlx::SqlxError;
@@ -35,12 +50,15 @@ macro_rules! executors {
             const ADAPTER: $crate::interface::Adapter = $crate::interface::Adapter::Sqlx;
         }
 
+        // ----- Driver: each method leases a connection and calls the function of the same name
+
         impl $crate::interface::Driver for $Executor {
             async fn fetch(
                 &mut self,
                 statement: $crate::interface::Statement,
             ) -> Result<Vec<$crate::interface::DynamicRow>, Self::Error> {
                 let mut connection = Lease::<$Database>::lease(self).await?;
+
                 fetch(&mut connection, statement).await
             }
 
@@ -49,6 +67,7 @@ macro_rules! executors {
                 statement: $crate::interface::Statement,
             ) -> Result<u64, Self::Error> {
                 let mut connection = Lease::<$Database>::lease(self).await?;
+
                 run(&mut connection, statement).await
             }
 
@@ -57,9 +76,12 @@ macro_rules! executors {
                 statement: $crate::interface::Statement,
             ) -> Result<$crate::interface::InsertResult, Self::Error> {
                 let mut connection = Lease::<$Database>::lease(self).await?;
+
                 insert(&mut connection, statement).await
             }
         }
+
+        // ----- Transactions
 
         impl $crate::interface::Transactionable for $Executor {
             type Transaction = $Connection;
@@ -76,7 +98,9 @@ macro_rules! executors {
                 // Only the guards that are not references need `mut` here.
                 #[allow(unused_mut)]
                 let mut connection = Lease::<$Database>::lease(self).await?;
+
                 let mut transaction = ::sqlx::Connection::begin(&mut *connection).await?;
+
                 match callback(&mut transaction).await {
                     Ok(value) => {
                         transaction.commit().await?;
@@ -91,11 +115,15 @@ macro_rules! executors {
             }
         }
 
+        // ----- Migrations
+
         impl $crate::interface::ExecuteMigration for $Executor {
             async fn applied_migrations(&mut self) -> Result<Vec<String>, Self::Error> {
                 let mut connection = Lease::<$Database>::lease(self).await?;
                 run(&mut connection, CREATE_MIGRATION_TABLE.into()).await?;
+
                 let rows = fetch(&mut connection, SELECT_MIGRATIONS.into()).await?;
+
                 rows.into_iter()
                     .map(|row| {
                         let (id,) = <(String,) as $crate::interface::FromRow>::from_row(row)?;
@@ -110,8 +138,11 @@ macro_rules! executors {
             ) -> Result<(), Self::Error> {
                 let mut connection = Lease::<$Database>::lease(self).await?;
                 run(&mut connection, CREATE_MIGRATION_TABLE.into()).await?;
+
                 let mut transaction = ::sqlx::Connection::begin(&mut *connection).await?;
+
                 run_script(&mut transaction, &migration.up).await?;
+
                 let record = $crate::interface::Statement::new(
                     concat!(
                         "INSERT INTO __unidatabase_migrations (id) VALUES (",
@@ -120,8 +151,11 @@ macro_rules! executors {
                     ),
                     $crate::params![migration.id.as_str()],
                 );
+
                 run(&mut transaction, record).await?;
+
                 transaction.commit().await?;
+
                 Ok(())
             }
 
@@ -134,8 +168,11 @@ macro_rules! executors {
                 };
                 let mut connection = Lease::<$Database>::lease(self).await?;
                 run(&mut connection, CREATE_MIGRATION_TABLE.into()).await?;
+
                 let mut transaction = ::sqlx::Connection::begin(&mut *connection).await?;
+
                 run_script(&mut transaction, down).await?;
+
                 let record = $crate::interface::Statement::new(
                     concat!(
                         "DELETE FROM __unidatabase_migrations WHERE id = ",
@@ -143,8 +180,11 @@ macro_rules! executors {
                     ),
                     $crate::params![migration.id.as_str()],
                 );
+
                 run(&mut transaction, record).await?;
+
                 transaction.commit().await?;
+
                 Ok(())
             }
         }
@@ -152,7 +192,3 @@ macro_rules! executors {
 }
 
 pub(crate) use executors;
-
-pub(crate) const CREATE_MIGRATION_TABLE: &str =
-    "CREATE TABLE IF NOT EXISTS __unidatabase_migrations (id VARCHAR(255) PRIMARY KEY)";
-pub(crate) const SELECT_MIGRATIONS: &str = "SELECT id FROM __unidatabase_migrations ORDER BY id";

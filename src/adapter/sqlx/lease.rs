@@ -4,6 +4,8 @@ use std::{future::Future, ops::DerefMut};
 
 use sqlx::{Database, Pool, Transaction, pool::PoolConnection};
 
+// -------------------- Trait --------------------
+
 /// Borrows or checks out a connection.
 pub(crate) trait Lease<DB: Database>: Send {
     type Guard<'a>: DerefMut<Target = DB::Connection> + Send
@@ -12,6 +14,8 @@ pub(crate) trait Lease<DB: Database>: Send {
 
     fn lease(&mut self) -> impl Future<Output = Result<Self::Guard<'_>, sqlx::Error>> + Send;
 }
+
+// -------------------- Implementations --------------------
 
 impl<DB: Database> Lease<DB> for Pool<DB> {
     type Guard<'a> = PoolConnection<DB>;

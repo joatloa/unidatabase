@@ -43,7 +43,13 @@ use super::{
     lease::Lease,
     macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors},
 };
+use crate::adapter::numeric::numeric_text;
 use crate::interface::{ColumnInfo, DynamicRow, InsertResult, Statement, Value, ValueType};
+
+// -------------------- Executors --------------------
+//
+// Generates the trait implementations. They call the functions in the next
+// section.
 
 impl Lease<Postgres> for PgConnection {
     type Guard<'a> = &'a mut PgConnection;
@@ -59,6 +65,62 @@ executors! {
     target: crate::interface::Postgres,
     placeholder: "$1",
 }
+
+// -------------------- Execution: called by `executors!` --------------------
+//
+// `executors!` calls these four functions by name to implement the traits.
+
+async fn fetch(
+    connection: &mut PgConnection,
+    statement: Statement,
+) -> Result<Vec<DynamicRow>, SqlxError> {
+    let sql = cache_key(&statement);
+    let rows = bind(&sql, statement.parameters)?
+        .fetch_all(connection)
+        .await?;
+
+    rows.into_iter().map(decode_row).collect()
+}
+
+async fn run(connection: &mut PgConnection, statement: Statement) -> Result<u64, SqlxError> {
+    let sql = cache_key(&statement);
+    let result = bind(&sql, statement.parameters)?
+        .execute(connection)
+        .await?;
+
+    Ok(result.rows_affected())
+}
+
+async fn insert(
+    connection: &mut PgConnection,
+    statement: Statement,
+) -> Result<InsertResult, SqlxError> {
+    Ok(InsertResult {
+        rows_affected: run(connection, statement).await?,
+        last_insert_id: None,
+    })
+}
+
+/// Runs a script of any number of statements.
+///
+/// The future is boxed, with the `Send` bound stated, because the compiler
+/// cannot prove it for SQLx's executor inside a generic `async fn`.
+fn run_script<'a>(
+    connection: &'a mut PgConnection,
+    script: &'a str,
+) -> BoxFuture<'a, Result<(), SqlxError>> {
+    let execution = sqlx::Executor::execute(connection, sqlx::raw_sql(script));
+
+    Box::pin(async move {
+        execution.await?;
+
+        Ok(())
+    })
+}
+
+// -------------------- Parameter binding --------------------
+
+type PgQuery<'q> = Query<'q, Postgres, PgArguments>;
 
 /// A `NULL` whose type the server is left to infer.
 struct UntypedNull;
@@ -78,25 +140,16 @@ impl<'q> Encode<'q, Postgres> for UntypedNull {
     }
 }
 
-type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-type PgQuery<'q> = Query<'q, Postgres, PgArguments>;
-
-const DATE: &str = "%Y-%m-%d";
-const TIME: &str = "%H:%M:%S%.f";
-const TIMESTAMP: &str = "%Y-%m-%d %H:%M:%S%.f";
-const TIMESTAMPTZ: &str = "%Y-%m-%d %H:%M:%S%.f%:z";
-
-fn parsed<T, E: std::fmt::Display>(result: Result<T, E>, kind: &str) -> Result<T, SqlxError> {
-    result.map_err(|error| SqlxError::Bind(format!("invalid {kind}: {error}")))
-}
-
 /// The statement text with its parameter types appended, see the module docs.
 fn cache_key(statement: &Statement) -> String {
     let mut sql = statement.sql.clone();
+
     if statement.parameters.is_empty() {
         return sql;
     }
+
     sql.push_str("\n/*");
+
     for value in &statement.parameters {
         // One letter per type that `bind` can send.
         sql.push(match value.value_type() {
@@ -121,12 +174,14 @@ fn cache_key(statement: &Statement) -> String {
             Some(ValueType::TimestampTz) => 'z',
         });
     }
+
     sql.push_str("*/");
     sql
 }
 
 fn bind<'q>(sql: &'q str, parameters: Vec<Value>) -> Result<PgQuery<'q>, SqlxError> {
     let mut query = sqlx::query(sql);
+
     for value in parameters {
         query = match value {
             Value::Null(kind) => bind_null(query, kind),
@@ -162,6 +217,7 @@ fn bind<'q>(sql: &'q str, parameters: Vec<Value>) -> Result<PgQuery<'q>, SqlxErr
             ),
         };
     }
+
     Ok(query)
 }
 
@@ -185,31 +241,38 @@ fn bind_null(query: PgQuery<'_>, kind: Option<ValueType>) -> PgQuery<'_> {
     }
 }
 
-fn null_type(type_name: &str) -> Option<ValueType> {
-    Some(match type_name {
-        "BOOL" => ValueType::Bool,
-        "INT2" | "INT4" | "INT8" => ValueType::Int,
-        "FLOAT4" | "FLOAT8" => ValueType::Float,
-        "TEXT" | "VARCHAR" | "CHAR" | "NAME" => ValueType::Text,
-        "BYTEA" => ValueType::Bytes,
-        "NUMERIC" => ValueType::Decimal,
-        "UUID" => ValueType::Uuid,
-        "JSON" | "JSONB" => ValueType::Json,
-        "DATE" => ValueType::Date,
-        "TIME" => ValueType::Time,
-        "TIMESTAMP" => ValueType::Timestamp,
-        "TIMESTAMPTZ" => ValueType::TimestampTz,
-        _ => return None,
-    })
+fn parsed<T, E: std::fmt::Display>(result: Result<T, E>, kind: &str) -> Result<T, SqlxError> {
+    result.map_err(|error| SqlxError::Bind(format!("invalid {kind}: {error}")))
+}
+
+// -------------------- Row decoding --------------------
+
+fn decode_row(row: PgRow) -> Result<DynamicRow, SqlxError> {
+    let mut columns = Vec::with_capacity(row.len());
+    let mut values = Vec::with_capacity(row.len());
+
+    for (index, column) in row.columns().iter().enumerate() {
+        columns.push(ColumnInfo {
+            name: column.name().to_owned(),
+            type_name: Some(column.type_info().name().to_owned()),
+            nullable: None,
+        });
+        values.push(decode_value(&row, index)?);
+    }
+
+    Ok(DynamicRow::new(columns, values))
 }
 
 fn decode_value(row: &PgRow, index: usize) -> Result<Value, SqlxError> {
     let column = &row.columns()[index];
     let type_name = column.type_info().name();
+
     let raw = row.try_get_raw(index)?;
+
     if raw.is_null() {
         return Ok(Value::Null(null_type(type_name)));
     }
+
     Ok(match type_name {
         "BOOL" => Value::Bool(row.try_get(index)?),
         "INT2" => Value::Int(row.try_get::<i16, _>(index)?.into()),
@@ -220,7 +283,10 @@ fn decode_value(row: &PgRow, index: usize) -> Result<Value, SqlxError> {
         "BYTEA" => Value::Bytes(row.try_get(index)?),
         "TEXT" | "VARCHAR" | "CHAR" | "NAME" => Value::Text(row.try_get_unchecked(index)?),
         // SQLx drops the display scale when decoding, so read it directly.
-        "NUMERIC" => Value::Decimal(numeric_text(raw.as_bytes().map_err(sqlx::Error::Decode)?)?),
+        "NUMERIC" => Value::Decimal(
+            numeric_text(raw.as_bytes().map_err(sqlx::Error::Decode)?)
+                .map_err(SqlxError::Unsupported)?,
+        ),
         "UUID" => Value::Uuid(row.try_get::<Uuid, _>(index)?.to_string()),
         // Read the server's text directly, so that key order and large
         // numbers survive. Binary `JSONB` starts with a version byte.
@@ -256,116 +322,29 @@ fn decode_value(row: &PgRow, index: usize) -> Result<Value, SqlxError> {
     })
 }
 
-/// Renders a binary `NUMERIC` as the server would: a header of digit count,
-/// weight, sign and scale, followed by base-10000 digits.
-fn numeric_text(bytes: &[u8]) -> Result<String, SqlxError> {
-    let words: Vec<u16> = bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| u16::from_be_bytes(*pair))
-        .collect();
-    let [count, weight, sign, scale, digits @ ..] = words.as_slice() else {
-        return Err(SqlxError::Unsupported("truncated NUMERIC value".into()));
-    };
-    let mut text = match *sign {
-        0x0000 => String::new(),
-        0x4000 => "-".to_owned(),
-        0xC000 => return Ok("NaN".to_owned()),
-        0xD000 => return Ok("Infinity".to_owned()),
-        0xF000 => return Ok("-Infinity".to_owned()),
-        other => {
-            return Err(SqlxError::Unsupported(format!("NUMERIC sign {other:#x}")));
-        }
-    };
-    let weight = i32::from(weight.cast_signed());
-    let digit = |position: i32| {
-        usize::try_from(position)
-            .ok()
-            .filter(|&index| index < usize::from(*count))
-            .and_then(|index| digits.get(index))
-            .copied()
-            .unwrap_or(0)
-    };
-
-    if weight < 0 {
-        text.push('0');
-    } else {
-        text.push_str(&digit(0).to_string());
-        for position in 1..=weight {
-            text.push_str(&format!("{:04}", digit(position)));
-        }
-    }
-
-    let scale = usize::from(*scale);
-    if scale > 0 {
-        let mut fraction = String::with_capacity(scale + 3);
-        let mut position = weight + 1;
-        while fraction.len() < scale {
-            fraction.push_str(&format!("{:04}", digit(position)));
-            position += 1;
-        }
-        fraction.truncate(scale);
-        text.push('.');
-        text.push_str(&fraction);
-    }
-    Ok(text)
-}
-
-fn decode_row(row: PgRow) -> Result<DynamicRow, SqlxError> {
-    let mut columns = Vec::with_capacity(row.len());
-    let mut values = Vec::with_capacity(row.len());
-    for (index, column) in row.columns().iter().enumerate() {
-        columns.push(ColumnInfo {
-            name: column.name().to_owned(),
-            type_name: Some(column.type_info().name().to_owned()),
-            nullable: None,
-        });
-        values.push(decode_value(&row, index)?);
-    }
-    Ok(DynamicRow::new(columns, values))
-}
-
-async fn fetch(
-    connection: &mut PgConnection,
-    statement: Statement,
-) -> Result<Vec<DynamicRow>, SqlxError> {
-    let sql = cache_key(&statement);
-    let rows = bind(&sql, statement.parameters)?
-        .fetch_all(connection)
-        .await?;
-    rows.into_iter().map(decode_row).collect()
-}
-
-async fn run(connection: &mut PgConnection, statement: Statement) -> Result<u64, SqlxError> {
-    let sql = cache_key(&statement);
-    let result = bind(&sql, statement.parameters)?
-        .execute(connection)
-        .await?;
-    Ok(result.rows_affected())
-}
-
-async fn insert(
-    connection: &mut PgConnection,
-    statement: Statement,
-) -> Result<InsertResult, SqlxError> {
-    Ok(InsertResult {
-        rows_affected: run(connection, statement).await?,
-        last_insert_id: None,
+fn null_type(type_name: &str) -> Option<ValueType> {
+    Some(match type_name {
+        "BOOL" => ValueType::Bool,
+        "INT2" | "INT4" | "INT8" => ValueType::Int,
+        "FLOAT4" | "FLOAT8" => ValueType::Float,
+        "TEXT" | "VARCHAR" | "CHAR" | "NAME" => ValueType::Text,
+        "BYTEA" => ValueType::Bytes,
+        "NUMERIC" => ValueType::Decimal,
+        "UUID" => ValueType::Uuid,
+        "JSON" | "JSONB" => ValueType::Json,
+        "DATE" => ValueType::Date,
+        "TIME" => ValueType::Time,
+        "TIMESTAMP" => ValueType::Timestamp,
+        "TIMESTAMPTZ" => ValueType::TimestampTz,
+        _ => return None,
     })
 }
 
-/// Runs a script of any number of statements.
-///
-/// The future is boxed, with the `Send` bound stated, because the compiler
-/// cannot prove it for SQLx's executor inside a generic `async fn`.
-fn run_script<'a>(
-    connection: &'a mut PgConnection,
-    script: &'a str,
-) -> BoxFuture<'a, Result<(), SqlxError>> {
-    let execution = sqlx::Executor::execute(connection, sqlx::raw_sql(script));
-    Box::pin(async move {
-        execution.await?;
-        Ok(())
-    })
-}
+// -------------------- Helpers --------------------
+
+type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+const DATE: &str = "%Y-%m-%d";
+const TIME: &str = "%H:%M:%S%.f";
+const TIMESTAMP: &str = "%Y-%m-%d %H:%M:%S%.f";
+const TIMESTAMPTZ: &str = "%Y-%m-%d %H:%M:%S%.f%:z";

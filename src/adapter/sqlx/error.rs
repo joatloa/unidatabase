@@ -2,6 +2,8 @@
 
 use crate::interface::{CompileError, ConstraintKind, DatabaseError, DecodeError, ErrorKind};
 
+// -------------------- Error --------------------
+
 /// Errors returned by the SQLx executors.
 #[derive(Debug, thiserror::Error)]
 pub enum SqlxError {
@@ -21,6 +23,8 @@ pub enum SqlxError {
     #[error("unsupported: {0}")]
     Unsupported(String),
 }
+
+// -------------------- Classification --------------------
 
 impl DatabaseError for SqlxError {
     fn kind(&self) -> ErrorKind {
