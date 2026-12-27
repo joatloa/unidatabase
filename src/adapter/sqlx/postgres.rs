@@ -140,6 +140,28 @@ impl<'q> Encode<'q, Postgres> for UntypedNull {
     }
 }
 
+/// JSON text sent as it is, so that key order and large numbers survive.
+struct JsonText(String);
+
+impl Type<Postgres> for JsonText {
+    fn type_info() -> PgTypeInfo {
+        <JsonValue as Type<Postgres>>::type_info()
+    }
+}
+
+impl<'q> Encode<'q, Postgres> for JsonText {
+    fn encode_by_ref(
+        &self,
+        buffer: &mut <Postgres as Database>::ArgumentBuffer<'q>,
+    ) -> Result<IsNull, Box<dyn std::error::Error + Send + Sync>> {
+        // Binary `JSONB` starts with a version byte.
+        buffer.push(1);
+        buffer.extend_from_slice(self.0.as_bytes());
+
+        Ok(IsNull::No)
+    }
+}
+
 /// The statement text with its parameter types appended, see the module docs.
 fn cache_key(statement: &Statement) -> String {
     let mut sql = statement.sql.clone();
@@ -201,7 +223,10 @@ fn bind<'q>(sql: &'q str, parameters: Vec<Value>) -> Result<PgQuery<'q>, SqlxErr
             Value::Bytes(v) => query.bind(v),
             Value::Decimal(v) => query.bind(parsed(BigDecimal::from_str(&v), "decimal")?),
             Value::Uuid(v) => query.bind(parsed(Uuid::parse_str(&v), "UUID")?),
-            Value::Json(v) => query.bind(parsed(JsonValue::from_str(&v), "JSON")?),
+            Value::Json(v) => {
+                parsed(serde_json::from_str::<serde::de::IgnoredAny>(&v), "JSON")?;
+                query.bind(JsonText(v))
+            }
             Value::Date(v) => query.bind(parsed(NaiveDate::parse_from_str(&v, DATE), "date")?),
             Value::Time(v) => query.bind(parsed(NaiveTime::parse_from_str(&v, TIME), "time")?),
             Value::Timestamp(v) => query.bind(parsed(

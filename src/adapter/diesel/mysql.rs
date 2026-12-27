@@ -21,7 +21,8 @@
 //!
 //! # Generated ids
 //!
-//! Reading a generated id takes two extra statements per insert. When
+//! Only generated ids are reported, not ones given explicitly. Reading one
+//! takes two extra statements per insert. When
 //! `ON DUPLICATE KEY UPDATE` updates a row instead of inserting it, MySQL may
 //! report that row's id.
 //!
@@ -246,8 +247,13 @@ fn timestamp_text(at: MysqlTime) -> String {
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
         at.year, at.month, at.day, at.hour, at.minute, at.second
     );
+    // Three digits when they are enough, as the SQLx executors print it.
     if at.second_part != 0 {
-        text.push_str(&format!(".{:06}", at.second_part));
+        if at.second_part.is_multiple_of(1000) {
+            text.push_str(&format!(".{:03}", at.second_part / 1000));
+        } else {
+            text.push_str(&format!(".{:06}", at.second_part));
+        }
     }
 
     text

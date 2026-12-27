@@ -17,6 +17,8 @@
 //!
 //! # Generated ids
 //!
+//! An id given explicitly in the statement is reported too.
+//!
 //! When `ON DUPLICATE KEY UPDATE` updates a row instead of inserting it, MySQL
 //! reports 2 affected rows and may report that row's id. This cannot be told
 //! apart from inserting two rows, so the id is passed on as received.
