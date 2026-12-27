@@ -1,6 +1,6 @@
 [package]
 name = "unidatabase"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 description = "Backend-independent database execution capabilities for Uniquery"
@@ -97,3 +97,7 @@ path = "tests/adapter/diesel/mod.rs"
 [[test]]
 name = "sqlx"
 path = "tests/adapter/sqlx/mod.rs"
+
+[[example]]
+name = "users"
+required-features = ["sqlx-sqlite"]

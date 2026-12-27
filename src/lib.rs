@@ -1,44 +1,89 @@
-//! Backend-neutral database execution for Uniquery.
+//! Backend-independent database execution for Rust.
 //!
-//! Unidatabase provides database execution capabilities, connection and
-//! transaction management, dynamic rows and values, and adapters for supported
-//! database drivers.
+//! Unidatabase lets application code state what it does with a database
+//! (search, insert, create a table, run a transaction) without naming the
+//! driver that does it. It runs hand-written SQL with bound parameters and,
+//! through the `uniquery` feature, queries built with Uniquery.
 //!
-//! It complements `uniquery`, which handles query construction and SQL
-//! compilation. Unidatabase takes the compiled queries and provides a
-//! backend-independent interface for executing them.
+//! # Modules
 //!
-//! # Architecture
+//! * [`interface`] holds the traits, values, rows, errors and migrations. All
+//!   of it is also re-exported at the crate root.
+//! * [`adapter`] implements the interface for SQLx and Diesel Async.
+//! * [`builder`] connects query-building libraries, currently Uniquery, to the
+//!   interface.
 //!
-//! * [`interface`] defines the traits for database capabilities, execution
-//!   contexts and backend identity.
-//! * [`data`] contains backend-neutral values, dynamic rows and operation
-//!   results.
-//! * [`error`] provides normalized database error types.
-//! * [`adapters`] contains the feature-gated implementations for supported
-//!   database drivers.
+//! # Capabilities
+//!
+//! Each operation is a pair of traits. An *executor* implements the `Execute*`
+//! side, such as [`ExecuteSearch`]. An *input*, such as a query builder,
+//! implements the matching `-able` side, such as [`Searchable`], and compiles
+//! itself for the executor's [`Target`].
+//!
+//! * Queries: search, insert, update, delete and merge.
+//! * Arbitrary SQL: [`ExecuteSql`].
+//! * Schema statements: tables, indexes, views, materialized views, schemas
+//!   and types.
+//!
+//! Operations that a database lacks are ruled out at compile time. `MERGE`,
+//! user-defined types and materialized views are PostgreSQL only; `CREATE
+//! SCHEMA` and `DROP SCHEMA` need PostgreSQL or MySQL.
+//!
+//! Beyond statements, there are [`Poolable`] for handing out connections,
+//! [`Transactionable`] for atomic work and [`ExecuteMigration`], used by
+//! [`Migrator`].
+//!
+//! Parameters and results are [`Value`]s, built with [`params!`]. Rows convert
+//! through [`FromRow`] into tuples, [`DynamicRow`] or your own types.
+//!
+//! Executors are not a security boundary: a method does not check that the
+//! statement it receives matches its name. Bind untrusted data as parameters
+//! and never build SQL text from it.
 //!
 //! # Features
 //!
-//! Adapters are enabled independently through Cargo features for SQLx and
-//! Diesel Async, with support for SQLite, PostgreSQL and MySQL.
+//! No database adapter is enabled by default.
+//!
+//! | Database | SQLx | Diesel Async |
+//! |---|---|---|
+//! | SQLite | `sqlx-sqlite` | `diesel-sqlite` |
+//! | PostgreSQL | `sqlx-postgres` | `diesel-postgres` |
+//! | MySQL | `sqlx-mysql` | `diesel-mysql` |
+//!
+//! * `sqlx-all` and `diesel-all` enable all three databases of one driver.
+//! * `full` enables all six adapters.
+//! * `uniquery` accepts Uniquery's builders and nodes as inputs.
+//! * `uniquery-types` (default) enables `uniquery` with its decimal, UUID,
+//!   JSON and date and time values.
 //!
 //! # Example
 //!
-//! Application code can depend on capabilities rather than a concrete
-//! database adapter:
+//! Application code names the target and capabilities it needs, so it works
+//! with either driver:
 //!
 //! ```
-//! use unidatabase::interface::capabilities::RawExecutable;
+//! use unidatabase::{ExecuteInsert, ExecuteSearch, Sqlite, Transactionable, params};
 //!
-//! async fn run_raw_query<C: RawExecutable>(
-//!     db: &mut C,
-//!     sql: &str,
-//! ) -> Result<(), C::Error> {
-//!     db.execute_raw(sql).await?;
-//!     Ok(())
+//! async fn add_user<D>(db: &mut D, name: String) -> Result<Vec<(i64, String)>, D::Error>
+//! where
+//!     D: Transactionable<Target = Sqlite>,
+//!     D::Transaction: ExecuteInsert + ExecuteSearch,
+//! {
+//!     db.transaction(|tx| {
+//!         Box::pin(async move {
+//!             let sql = "INSERT INTO users (name) VALUES (?)";
+//!             tx.execute_insert((sql, params![name])).await?;
+//!             tx.execute_search("SELECT id, name FROM users").await
+//!         })
+//!     })
+//!     .await
 //! }
 //! ```
+//!
+//! # Other backends
+//!
+//! Implement [`Context`] and [`Driver`] to get the statement capabilities that
+//! your target supports.
 
 #![deny(missing_docs)]
 
@@ -47,3 +92,7 @@ pub mod builder;
 
 pub mod interface;
 pub use interface::*;
+
+#[cfg(all(doctest, feature = "sqlx-sqlite"))]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
