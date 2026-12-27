@@ -145,7 +145,7 @@ macro_rules! diesel_benches {
         // -------------------- Rows --------------------
 
         fn fetch_narrow(c: &mut Criterion, runtime: &Runtime, db: &mut $Connection) {
-            let mut group = c.benchmark_group(concat!($name, "/fetch_narrow"));
+            let mut group = c.benchmark_group(concat!("diesel/", $name, "/fetch_narrow"));
 
             for count in ROWS {
                 let sql = format!("SELECT id, name, score FROM narrow LIMIT {count}");
@@ -168,7 +168,7 @@ macro_rules! diesel_benches {
 
         /// Twenty columns: native Diesel into a struct, Unidatabase as `DynamicRow`.
         fn fetch_wide(c: &mut Criterion, runtime: &Runtime, db: &mut $Connection) {
-            let mut group = c.benchmark_group(concat!($name, "/fetch_wide"));
+            let mut group = c.benchmark_group(concat!("diesel/", $name, "/fetch_wide"));
 
             for count in ROWS {
                 let sql = format!("SELECT * FROM wide LIMIT {count}");
@@ -196,7 +196,7 @@ macro_rules! diesel_benches {
         }
 
         fn lookup(c: &mut Criterion, runtime: &Runtime, db: &mut $Connection) {
-            let mut group = c.benchmark_group(concat!($name, "/lookup"));
+            let mut group = c.benchmark_group(concat!("diesel/", $name, "/lookup"));
 
             for count in [0, 1, 5, 50] {
                 let sql = sql::lookup(count, PLACEHOLDER);
@@ -217,7 +217,7 @@ macro_rules! diesel_benches {
         }
 
         fn insert(c: &mut Criterion, runtime: &Runtime, db: &mut $Connection) {
-            let mut group = c.benchmark_group(concat!($name, "/insert"));
+            let mut group = c.benchmark_group(concat!("diesel/", $name, "/insert"));
 
             for count in [0, 5, 50] {
                 let sql = sql::insert(count, PLACEHOLDER);
@@ -249,7 +249,7 @@ macro_rules! diesel_benches {
 
         /// Both sides clone the parameter, as a caller keeping it would.
         fn large_parameters(c: &mut Criterion, runtime: &Runtime, db: &mut $Connection) {
-            let mut group = c.benchmark_group(concat!($name, "/large_parameter"));
+            let mut group = c.benchmark_group(concat!("diesel/", $name, "/large_parameter"));
             // The same two statements as the SQLx benchmarks.
             let text_sql = format!("SELECT LENGTH({}) /* text */", PLACEHOLDER(1));
             let bytes_sql = format!("SELECT LENGTH({}) /* bytes */", PLACEHOLDER(1));
@@ -296,7 +296,7 @@ macro_rules! diesel_benches {
         // -------------------- Composed --------------------
 
         fn transaction(c: &mut Criterion, runtime: &Runtime, db: &mut $Connection) {
-            let mut group = c.benchmark_group(concat!($name, "/transaction"));
+            let mut group = c.benchmark_group(concat!("diesel/", $name, "/transaction"));
             let sql = sql::insert(5, PLACEHOLDER);
 
             runtime.block_on(execute(db, "DELETE FROM params"));
@@ -343,7 +343,7 @@ macro_rules! diesel_benches {
         }
 
         fn pool(c: &mut Criterion, runtime: &Runtime, pool: &$Pool) {
-            let mut group = c.benchmark_group(concat!($name, "/pool"));
+            let mut group = c.benchmark_group(concat!("diesel/", $name, "/pool"));
 
             pair!(group, "acquire_and_query", runtime,
                 native {

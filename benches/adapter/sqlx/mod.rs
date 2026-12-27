@@ -10,7 +10,7 @@
 //!
 //! ```text
 //! cargo bench --features sqlx-all --bench sqlx
-//! cargo bench --features sqlx-all --bench sqlx -- sqlite/fetch_wide
+//! cargo bench --features sqlx-all --bench sqlx -- sqlx/sqlite/fetch_wide
 //! ```
 
 use std::time::Duration;

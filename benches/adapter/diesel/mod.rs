@@ -10,7 +10,7 @@
 //!
 //! ```text
 //! cargo bench --features diesel-all --bench diesel
-//! cargo bench --features diesel-all --bench diesel -- sqlite/fetch_wide
+//! cargo bench --features diesel-all --bench diesel -- diesel/sqlite/fetch_wide
 //! ```
 
 use std::time::Duration;

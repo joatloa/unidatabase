@@ -1,0 +1,81 @@
+name: Benchmarks
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  checks: write
+
+jobs:
+  benchmark:
+    name: Benchmarks (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [uniquery, sqlx, diesel]
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: "1234"
+          MYSQL_DATABASE: unidatabase_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -p1234 --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+          --health-start-period 30s
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: "1234"
+          POSTGRES_DB: unidatabase_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d unidatabase_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+          --health-start-period 10s
+
+    env:
+      BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}
+      SQLX_MYSQL_URL: mysql://root:1234@127.0.0.1:3306/unidatabase_test
+      DIESEL_MYSQL_URL: mysql://root:1234@127.0.0.1:3306/unidatabase_test
+      SQLX_POSTGRES_URL: postgres://postgres:1234@127.0.0.1:5432/unidatabase_test
+      DIESEL_POSTGRES_URL: postgres://postgres:1234@127.0.0.1:5432/unidatabase_test
+
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - uses: bencherdev/bencher@main
+      - name: Run benchmarks
+        run: |
+          bencher run \
+            --project unidatabase \
+            --key "$BENCHER_API_KEY" \
+            --branch "${{ github.ref_name }}" \
+            --testbed ubuntu-24.04 \
+            --adapter rust_criterion \
+            --threshold-measure latency \
+            --threshold-test t_test \
+            --threshold-max-sample-size 64 \
+            --threshold-upper-boundary 0.99 \
+            --thresholds-reset \
+            --err \
+            --github-actions "${{ secrets.GITHUB_TOKEN }}" \
+            "cargo bench --all-features --bench ${{ matrix.target }}"

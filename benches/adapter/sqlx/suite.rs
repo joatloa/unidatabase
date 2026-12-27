@@ -44,7 +44,7 @@ macro_rules! sqlx_benches {
         // -------------------- Rows --------------------
 
         fn fetch_narrow(c: &mut Criterion, runtime: &Runtime, db: &mut $Connection) {
-            let mut group = c.benchmark_group(concat!($name, "/fetch_narrow"));
+            let mut group = c.benchmark_group(concat!("sqlx/", $name, "/fetch_narrow"));
 
             for count in ROWS {
                 let sql = format!("SELECT id, name, score FROM narrow LIMIT {count}");
@@ -73,7 +73,7 @@ macro_rules! sqlx_benches {
 
         /// Twenty columns: native SQLx by index, Unidatabase as `DynamicRow`.
         fn fetch_wide(c: &mut Criterion, runtime: &Runtime, db: &mut $Connection) {
-            let mut group = c.benchmark_group(concat!($name, "/fetch_wide"));
+            let mut group = c.benchmark_group(concat!("sqlx/", $name, "/fetch_wide"));
 
             for count in ROWS {
                 let sql = format!("SELECT * FROM wide LIMIT {count}");
@@ -111,7 +111,7 @@ macro_rules! sqlx_benches {
         }
 
         fn lookup(c: &mut Criterion, runtime: &Runtime, db: &mut $Connection) {
-            let mut group = c.benchmark_group(concat!($name, "/lookup"));
+            let mut group = c.benchmark_group(concat!("sqlx/", $name, "/lookup"));
 
             for count in [0, 1, 5, 50] {
                 let sql = suite::lookup(count, PLACEHOLDER);
@@ -142,7 +142,7 @@ macro_rules! sqlx_benches {
         }
 
         fn insert(c: &mut Criterion, runtime: &Runtime, db: &mut $Connection) {
-            let mut group = c.benchmark_group(concat!($name, "/insert"));
+            let mut group = c.benchmark_group(concat!("sqlx/", $name, "/insert"));
 
             for count in [0, 5, 50] {
                 let sql = suite::insert(count, PLACEHOLDER);
@@ -178,7 +178,7 @@ macro_rules! sqlx_benches {
 
         /// Both sides clone the parameter, as a caller keeping it would.
         fn large_parameters(c: &mut Criterion, runtime: &Runtime, db: &mut $Connection) {
-            let mut group = c.benchmark_group(concat!($name, "/large_parameter"));
+            let mut group = c.benchmark_group(concat!("sqlx/", $name, "/large_parameter"));
             // SQLx caches prepared statements by their text, and PostgreSQL fixes
             // the parameter type of each one, so every type needs its own text.
             let text_sql = format!("SELECT LENGTH({}) /* text */", PLACEHOLDER(1));
@@ -226,7 +226,7 @@ macro_rules! sqlx_benches {
         // -------------------- Composed --------------------
 
         fn transaction(c: &mut Criterion, runtime: &Runtime, db: &mut $Connection) {
-            let mut group = c.benchmark_group(concat!($name, "/transaction"));
+            let mut group = c.benchmark_group(concat!("sqlx/", $name, "/transaction"));
             let sql = suite::insert(5, PLACEHOLDER);
 
             runtime.block_on(execute(db, "DELETE FROM params"));
@@ -269,7 +269,7 @@ macro_rules! sqlx_benches {
         }
 
         fn pool(c: &mut Criterion, runtime: &Runtime, pool: &$Pool) {
-            let mut group = c.benchmark_group(concat!($name, "/pool"));
+            let mut group = c.benchmark_group(concat!("sqlx/", $name, "/pool"));
 
             pair!(group, "acquire_and_query", runtime,
                 native {
