@@ -42,7 +42,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 criterion = { version = "0.5.1", features = ["async_tokio"] }
 
 [features]
-default = []
+default = ["uniquery-types"]
 
 # Query
 uniquery = ["dep:uniquery"]
@@ -68,14 +68,22 @@ diesel-all = ["diesel-mysql", "diesel-postgres", "diesel-sqlite"]
 full = ["sqlx-all", "diesel-all"]
 
 [[bench]]
+name = "uniquery"
+path = "benches/builder/uniquery.rs"
+harness = false
+required-features = ["uniquery"]
+
+[[bench]]
 name = "diesel"
 path = "benches/adapter/diesel/mod.rs"
 harness = false
+required-features = ["diesel"]
 
 [[bench]]
 name = "sqlx"
 path = "benches/adapter/sqlx/mod.rs"
 harness = false
+required-features = ["sqlx"]
 
 [[test]]
 name = "uniquery"
