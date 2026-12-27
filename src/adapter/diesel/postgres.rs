@@ -222,7 +222,7 @@ fn parsed<T, E: std::fmt::Display>(result: Result<T, E>, kind: &str) -> Result<T
 
 impl QueryableByName<Pg> for RawRow {
     fn build<'a>(row: &impl NamedRow<'a, Pg>) -> deserialize::Result<Self> {
-        let mut decoded = RawRow::default();
+        let mut decoded = RawRow::with_capacity(Row::field_count(row));
 
         for index in 0..Row::field_count(row) {
             let field = Row::get(row, index).ok_or("missing column")?;

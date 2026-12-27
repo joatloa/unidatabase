@@ -161,7 +161,7 @@ fn decimal(text: &str) -> Result<BigDecimal, DieselError> {
 
 impl QueryableByName<Mysql> for RawRow {
     fn build<'a>(row: &impl NamedRow<'a, Mysql>) -> deserialize::Result<Self> {
-        let mut decoded = RawRow::default();
+        let mut decoded = RawRow::with_capacity(Row::field_count(row));
 
         for index in 0..Row::field_count(row) {
             let field = Row::get(row, index).ok_or("missing column")?;
@@ -171,12 +171,40 @@ impl QueryableByName<Mysql> for RawRow {
                 Some(raw) => {
                     let kind = raw.value_type();
                     let value = decode_value(raw)?;
-                    decoded.push(field.field_name(), Some(&format!("{kind:?}")), Ok(value));
+                    decoded.push(field.field_name(), Some(type_name(kind)), Ok(value));
                 }
             }
         }
 
         Ok(decoded)
+    }
+}
+
+/// The name of a type, without allocating one for every value.
+fn type_name(kind: MysqlType) -> &'static str {
+    match kind {
+        MysqlType::Tiny => "Tiny",
+        MysqlType::UnsignedTiny => "UnsignedTiny",
+        MysqlType::Short => "Short",
+        MysqlType::UnsignedShort => "UnsignedShort",
+        MysqlType::Long => "Long",
+        MysqlType::UnsignedLong => "UnsignedLong",
+        MysqlType::LongLong => "LongLong",
+        MysqlType::UnsignedLongLong => "UnsignedLongLong",
+        MysqlType::Float => "Float",
+        MysqlType::Double => "Double",
+        MysqlType::Numeric => "Numeric",
+        MysqlType::Time => "Time",
+        MysqlType::Date => "Date",
+        MysqlType::DateTime => "DateTime",
+        MysqlType::Timestamp => "Timestamp",
+        MysqlType::String => "String",
+        MysqlType::Blob => "Blob",
+        MysqlType::Bit => "Bit",
+        MysqlType::Set => "Set",
+        MysqlType::Enum => "Enum",
+        // `MysqlType` is non-exhaustive.
+        _ => "Unknown",
     }
 }
 

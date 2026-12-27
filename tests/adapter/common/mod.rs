@@ -11,6 +11,8 @@ use unidatabase::*;
 // Shared with the builder tests.
 #[path = "../../common/env.rs"]
 mod env;
+// A single backend does not use both.
+#[allow(unused_imports)]
 pub use env::{server_url, sqlite_file};
 
 #[cfg(any(feature = "sqlx-mysql", feature = "diesel-mysql"))]

@@ -1,5 +1,7 @@
 //! Result rows and their conversion into application types.
 
+use std::sync::Arc;
+
 use crate::interface::{DecodeError, Value};
 
 /// Metadata of one result column.
@@ -43,7 +45,8 @@ impl ColumnInfo {
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct DynamicRow {
-    columns: Vec<ColumnInfo>,
+    /// Shared by the rows of a result.
+    columns: Arc<[ColumnInfo]>,
     values: Vec<Value>,
 }
 
@@ -54,6 +57,18 @@ impl DynamicRow {
     ///
     /// Panics if the two differ in length.
     pub fn new(columns: Vec<ColumnInfo>, values: Vec<Value>) -> Self {
+        Self::from_shared(columns.into(), values)
+    }
+
+    /// Creates a row whose columns are shared with other rows.
+    ///
+    /// Use this when building many rows of the same shape, so that the column
+    /// metadata is allocated once.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the two differ in length.
+    pub fn from_shared(columns: Arc<[ColumnInfo]>, values: Vec<Value>) -> Self {
         assert_eq!(columns.len(), values.len(), "column/value count mismatch");
         Self { columns, values }
     }
@@ -69,7 +84,7 @@ impl DynamicRow {
     }
 
     /// Takes the row apart without copying.
-    pub fn into_parts(self) -> (Vec<ColumnInfo>, Vec<Value>) {
+    pub fn into_parts(self) -> (Arc<[ColumnInfo]>, Vec<Value>) {
         (self.columns, self.values)
     }
 

@@ -28,6 +28,7 @@
 //! MySQL commits implicitly on schema changes, so neither a transaction nor a
 //! failed migration can undo them.
 
+use std::sync::Arc;
 use std::{future::Future, pin::Pin, str::FromStr};
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
@@ -43,6 +44,7 @@ use super::{
     lease::Lease,
     macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors},
 };
+use crate::adapter::columns::Columns;
 use crate::interface::{ColumnInfo, DynamicRow, InsertResult, Statement, Value, ValueType};
 
 // -------------------- Executors --------------------
@@ -77,7 +79,10 @@ async fn fetch(
         .fetch_all(connection)
         .await?;
 
-    rows.into_iter().map(decode_row).collect()
+    let mut columns = None;
+    rows.into_iter()
+        .map(|row| decode_row(row, &mut columns))
+        .collect()
 }
 
 async fn run(connection: &mut MySqlConnection, statement: Statement) -> Result<u64, SqlxError> {
@@ -165,20 +170,23 @@ fn decimal(text: &str) -> Result<BigDecimal, SqlxError> {
 
 // -------------------- Row decoding --------------------
 
-fn decode_row(row: MySqlRow) -> Result<DynamicRow, SqlxError> {
-    let mut columns = Vec::with_capacity(row.len());
+/// `previous` is the last row's columns, reused if this row's are the same.
+fn decode_row(
+    row: MySqlRow,
+    previous: &mut Option<Arc<[ColumnInfo]>>,
+) -> Result<DynamicRow, SqlxError> {
+    let mut columns = Columns::like(previous.clone());
     let mut values = Vec::with_capacity(row.len());
 
     for (index, column) in row.columns().iter().enumerate() {
-        columns.push(ColumnInfo {
-            name: column.name().to_owned(),
-            type_name: Some(column.type_info().name().to_owned()),
-            nullable: None,
-        });
+        columns.push(column.name(), Some(column.type_info().name()));
         values.push(decode_value(&row, index)?);
     }
 
-    Ok(DynamicRow::new(columns, values))
+    let columns = columns.finish();
+    *previous = Some(columns.clone());
+
+    Ok(DynamicRow::from_shared(columns, values))
 }
 
 fn decode_value(row: &MySqlRow, index: usize) -> Result<Value, SqlxError> {

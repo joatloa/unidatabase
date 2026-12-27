@@ -75,10 +75,11 @@ async fn insert(
     connection: &mut SqliteConnection,
     statement: Statement,
 ) -> Result<InsertResult, DieselError> {
-    // Clear the previous id, so that a statement which inserts nothing (an
-    // upsert that only updates) reports none.
-    connection
-        .spawn_blocking(|inner| {
+    // All three steps run in one visit to Diesel's blocking thread.
+    let (rows_affected, id) = connection
+        .spawn_blocking(move |inner| {
+            // Clear the previous id, so that a statement which inserts nothing
+            // (an upsert that only updates) reports none.
             // SAFETY: the handle is live for the whole closure, and setting the
             // last row id does not disturb anything Diesel keeps about it.
             unsafe {
@@ -86,15 +87,16 @@ async fn insert(
                     libsqlite3_sys::sqlite3_set_last_insert_rowid(handle, 0)
                 })
             };
-            Ok(())
+
+            let query = match bind(statement) {
+                Ok(query) => query,
+                Err(error) => return Ok(Err(error)),
+            };
+            let rows_affected = diesel::RunQueryDsl::execute(query, inner)?;
+
+            Ok(Ok((rows_affected as u64, inner.last_insert_rowid())))
         })
-        .await?;
-
-    let rows_affected = run(connection, statement).await?;
-
-    let id = connection
-        .spawn_blocking(|inner| Ok(inner.last_insert_rowid()))
-        .await?;
+        .await??;
 
     Ok(InsertResult {
         rows_affected,
@@ -149,7 +151,7 @@ fn signed(value: impl TryInto<i64>) -> Result<i64, DieselError> {
 
 impl QueryableByName<Sqlite> for RawRow {
     fn build<'a>(row: &impl NamedRow<'a, Sqlite>) -> deserialize::Result<Self> {
-        let mut decoded = RawRow::default();
+        let mut decoded = RawRow::with_capacity(Row::field_count(row));
 
         for index in 0..Row::field_count(row) {
             let field = Row::get(row, index).ok_or("missing column")?;

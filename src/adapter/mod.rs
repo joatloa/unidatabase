@@ -18,3 +18,13 @@ pub mod diesel;
 
 #[cfg(any(feature = "sqlx-postgres", feature = "diesel-postgres"))]
 mod numeric;
+
+#[cfg(any(
+    feature = "sqlx-sqlite",
+    feature = "sqlx-postgres",
+    feature = "sqlx-mysql",
+    feature = "diesel-sqlite",
+    feature = "diesel-postgres",
+    feature = "diesel-mysql"
+))]
+mod columns;

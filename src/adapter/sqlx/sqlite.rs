@@ -18,6 +18,7 @@
 //! SQLx does not report other declared types, so UUID, JSON and decimal text
 //! comes back as [`Value::Text`].
 
+use std::sync::Arc;
 use std::{future::Future, pin::Pin};
 
 use sqlx::{
@@ -31,6 +32,7 @@ use super::{
     lease::Lease,
     macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors},
 };
+use crate::adapter::columns::Columns;
 use crate::interface::{ColumnInfo, DynamicRow, InsertResult, Statement, Value, ValueType};
 
 // -------------------- Executors --------------------
@@ -65,7 +67,10 @@ async fn fetch(
         .fetch_all(connection)
         .await?;
 
-    rows.into_iter().map(decode_row).collect()
+    let mut columns = None;
+    rows.into_iter()
+        .map(|row| decode_row(row, &mut columns))
+        .collect()
 }
 
 async fn run(connection: &mut SqliteConnection, statement: Statement) -> Result<u64, SqlxError> {
@@ -157,8 +162,12 @@ fn signed(value: impl TryInto<i64>) -> Result<i64, SqlxError> {
 
 // -------------------- Row decoding --------------------
 
-fn decode_row(row: SqliteRow) -> Result<DynamicRow, SqlxError> {
-    let mut columns = Vec::with_capacity(row.len());
+/// `previous` is the last row's columns, reused if this row's are the same.
+fn decode_row(
+    row: SqliteRow,
+    previous: &mut Option<Arc<[ColumnInfo]>>,
+) -> Result<DynamicRow, SqlxError> {
+    let mut columns = Columns::like(previous.clone());
     let mut values = Vec::with_capacity(row.len());
 
     for (index, column) in row.columns().iter().enumerate() {
@@ -195,15 +204,14 @@ fn decode_row(row: SqliteRow) -> Result<DynamicRow, SqlxError> {
             }
         };
 
-        columns.push(ColumnInfo {
-            name: column.name().to_owned(),
-            type_name: Some(declared.to_owned()),
-            nullable: None,
-        });
+        columns.push(column.name(), Some(declared));
         values.push(value);
     }
 
-    Ok(DynamicRow::new(columns, values))
+    let columns = columns.finish();
+    *previous = Some(columns.clone());
+
+    Ok(DynamicRow::from_shared(columns, values))
 }
 
 fn null_type(declared: &str) -> Option<ValueType> {
