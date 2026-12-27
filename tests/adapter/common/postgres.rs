@@ -43,7 +43,7 @@ where
 
 // -------------------- Insert --------------------
 
-/// Adds rows and reports the generated id where there is one.
+/// Adds rows and counts them.
 pub async fn insert<D>(db: &mut D, name: &str)
 where
     D: Queries + Context<Target = Postgres>,
@@ -63,21 +63,21 @@ where
     let inserted = send(db.execute_insert((sql.as_str(), params!["cat", 7])))
         .await
         .unwrap();
-    assert_eq!((inserted.rows_affected, inserted.last_insert_id), (1, None));
+    assert_eq!(inserted.rows_affected, 1);
 
     assert_violation(
         db.execute_insert((sql.as_str(), params!["cat", 8])).await,
         ConstraintKind::Unique,
     );
 
-    // Nothing inserted, so no id is left over from an earlier statement.
+    // A skipped row is not counted.
     let skipped = db
         .execute_insert(format!(
             "INSERT INTO {table} (name) VALUES ('cat') ON CONFLICT DO NOTHING"
         ))
         .await
         .unwrap();
-    assert_eq!((skipped.rows_affected, skipped.last_insert_id), (0, None));
+    assert_eq!(skipped.rows_affected, 0);
 
     let returned: Vec<(String, i32)> = send(db.execute_insert_returning((
         format!("INSERT INTO {table} (name, age) VALUES ($1, $2) RETURNING name, age"),

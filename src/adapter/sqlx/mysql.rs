@@ -15,14 +15,6 @@
 //! time zone (UTC unless the connection options change it) and decoded without
 //! one. Spatial types are an error.
 //!
-//! # Generated ids
-//!
-//! An id given explicitly in the statement is reported too.
-//!
-//! When `ON DUPLICATE KEY UPDATE` updates a row instead of inserting it, MySQL
-//! reports 2 affected rows and may report that row's id. This cannot be told
-//! apart from inserting two rows, so the id is passed on as received.
-//!
 //! # Schema changes
 //!
 //! MySQL commits implicitly on schema changes, so neither a transaction nor a
@@ -45,7 +37,7 @@ use super::{
     macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors},
 };
 use crate::adapter::columns::Columns;
-use crate::interface::{ColumnInfo, DynamicRow, InsertResult, Statement, Value, ValueType};
+use crate::interface::{ColumnInfo, DynamicRow, Statement, Value, ValueType};
 
 // -------------------- Executors --------------------
 //
@@ -69,7 +61,7 @@ executors! {
 
 // -------------------- Execution: called by `executors!` --------------------
 //
-// `executors!` calls these four functions by name to implement the traits.
+// `executors!` calls these three functions by name to implement the traits.
 
 async fn fetch(
     connection: &mut MySqlConnection,
@@ -91,30 +83,6 @@ async fn run(connection: &mut MySqlConnection, statement: Statement) -> Result<u
         .await?;
 
     Ok(result.rows_affected())
-}
-
-async fn insert(
-    connection: &mut MySqlConnection,
-    statement: Statement,
-) -> Result<InsertResult, SqlxError> {
-    let result = bind(&statement.sql, statement.parameters)?
-        .execute(connection)
-        .await?;
-
-    let id = result.last_insert_id();
-
-    let last_insert_id = if result.rows_affected() > 0 && id != 0 {
-        Some(i64::try_from(id).map_err(|_| {
-            SqlxError::Unsupported("the generated id exceeds the signed 64-bit range".into())
-        })?)
-    } else {
-        None
-    };
-
-    Ok(InsertResult {
-        rows_affected: result.rows_affected(),
-        last_insert_id,
-    })
 }
 
 /// Runs a script of any number of statements.

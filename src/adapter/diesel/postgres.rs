@@ -41,7 +41,7 @@ use super::{
     row::RawRow,
 };
 use crate::adapter::numeric::numeric_text;
-use crate::interface::{DynamicRow, InsertResult, Statement, Value, ValueType};
+use crate::interface::{DynamicRow, Statement, Value, ValueType};
 
 /// A PostgreSQL connection.
 pub type PgConnection = AsyncPgConnection;
@@ -61,7 +61,7 @@ executors! {
 
 // -------------------- Execution: called by `executors!` --------------------
 //
-// `executors!` calls these four functions by name to implement the traits.
+// `executors!` calls these three functions by name to implement the traits.
 
 async fn fetch(
     connection: &mut PgConnection,
@@ -76,16 +76,6 @@ async fn run(connection: &mut PgConnection, statement: Statement) -> Result<u64,
     let rows_affected = bind(statement)?.execute(connection).await?;
 
     Ok(rows_affected as u64)
-}
-
-async fn insert(
-    connection: &mut PgConnection,
-    statement: Statement,
-) -> Result<InsertResult, DieselError> {
-    Ok(InsertResult {
-        rows_affected: run(connection, statement).await?,
-        last_insert_id: None,
-    })
 }
 
 /// Runs a script of any number of statements.

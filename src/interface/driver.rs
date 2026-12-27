@@ -2,9 +2,7 @@
 
 use std::future::Future;
 
-use crate::interface::{
-    Adapter, CompileError, DatabaseError, DecodeError, DynamicRow, InsertResult, Target,
-};
+use crate::interface::{Adapter, CompileError, DatabaseError, DecodeError, DynamicRow, Target};
 
 /// What [`Target::Compiled`] is for the target of the executor `C`.
 pub type Compiled<C> = <<C as Context>::Target as Target>::Compiled;
@@ -24,7 +22,7 @@ pub trait Context: Send {
     const ADAPTER: Adapter;
 }
 
-/// The three primitives a backend provides.
+/// The two primitives a backend provides.
 ///
 /// Implementing this trait gives an executor every capability its target
 /// supports. The primitives differ only in what they report, so a backend
@@ -36,7 +34,7 @@ pub trait Context: Send {
 ///
 /// ```
 /// use unidatabase::{
-///     Adapter, Context, Driver, DynamicRow, Error, InsertResult, Sqlite, Statement,
+///     Adapter, Context, Driver, DynamicRow, Error, Sqlite, Statement,
 /// };
 ///
 /// #[derive(Default)]
@@ -58,11 +56,6 @@ pub trait Context: Send {
 ///         self.0.push(statement.sql);
 ///         Ok(0)
 ///     }
-///
-///     async fn insert(&mut self, statement: Statement) -> Result<InsertResult, Error> {
-///         self.0.push(statement.sql);
-///         Ok(InsertResult::default())
-///     }
 /// }
 /// ```
 pub trait Driver: Context {
@@ -77,13 +70,4 @@ pub trait Driver: Context {
         &mut self,
         statement: Compiled<Self>,
     ) -> impl Future<Output = Result<u64, Self::Error>> + Send;
-
-    /// Like [`run`](Self::run), and also reports the generated row id.
-    ///
-    /// The id must be `None` if the statement inserted nothing; an id left
-    /// over from an earlier statement must not be reported.
-    fn insert(
-        &mut self,
-        statement: Compiled<Self>,
-    ) -> impl Future<Output = Result<InsertResult, Self::Error>> + Send;
 }

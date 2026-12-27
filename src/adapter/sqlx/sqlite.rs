@@ -33,7 +33,7 @@ use super::{
     macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors},
 };
 use crate::adapter::columns::Columns;
-use crate::interface::{ColumnInfo, DynamicRow, InsertResult, Statement, Value, ValueType};
+use crate::interface::{ColumnInfo, DynamicRow, Statement, Value, ValueType};
 
 // -------------------- Executors --------------------
 //
@@ -57,7 +57,7 @@ executors! {
 
 // -------------------- Execution: called by `executors!` --------------------
 //
-// `executors!` calls these four functions by name to implement the traits.
+// `executors!` calls these three functions by name to implement the traits.
 
 async fn fetch(
     connection: &mut SqliteConnection,
@@ -79,32 +79,6 @@ async fn run(connection: &mut SqliteConnection, statement: Statement) -> Result<
         .await?;
 
     Ok(result.rows_affected())
-}
-
-async fn insert(
-    connection: &mut SqliteConnection,
-    statement: Statement,
-) -> Result<InsertResult, SqlxError> {
-    // Clear the previous id, so that a statement which inserts nothing (an
-    // upsert that only updates) reports none.
-    {
-        let mut handle = connection.lock_handle().await?;
-        // SAFETY: the lock gives exclusive access to a live handle.
-        unsafe {
-            libsqlite3_sys::sqlite3_set_last_insert_rowid(handle.as_raw_handle().as_ptr(), 0);
-        }
-    }
-
-    let result = bind(&statement.sql, statement.parameters)?
-        .execute(connection)
-        .await?;
-
-    let id = result.last_insert_rowid();
-
-    Ok(InsertResult {
-        rows_affected: result.rows_affected(),
-        last_insert_id: (result.rows_affected() > 0 && id != 0).then_some(id),
-    })
 }
 
 /// Runs a script of any number of statements.

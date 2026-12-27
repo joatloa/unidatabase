@@ -11,7 +11,7 @@ pub(crate) const SELECT_MIGRATIONS: &str = "SELECT id FROM __unidatabase_migrati
 
 /// Implements the interface for the executors of one database.
 ///
-/// The invoking module must define `fetch`, `run`, `insert` and `run_script`,
+/// The invoking module must define `fetch`, `run` and `run_script`,
 /// each taking the database's connection.
 macro_rules! executors {
     (
@@ -69,15 +69,6 @@ macro_rules! executors {
                 let mut connection = Lease::<$Database>::lease(self).await?;
 
                 run(&mut connection, statement).await
-            }
-
-            async fn insert(
-                &mut self,
-                statement: $crate::interface::Statement,
-            ) -> Result<$crate::interface::InsertResult, Self::Error> {
-                let mut connection = Lease::<$Database>::lease(self).await?;
-
-                insert(&mut connection, statement).await
             }
         }
 

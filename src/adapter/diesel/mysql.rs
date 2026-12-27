@@ -19,13 +19,6 @@
 //! Spatial and vector types make `diesel-async` panic; convert them in the
 //! query. `TIMESTAMP` is read in the session time zone.
 //!
-//! # Generated ids
-//!
-//! Only generated ids are reported, not ones given explicitly. Reading one
-//! takes two extra statements per insert. When
-//! `ON DUPLICATE KEY UPDATE` updates a row instead of inserting it, MySQL may
-//! report that row's id.
-//!
 //! # Schema changes
 //!
 //! MySQL commits implicitly on schema changes, so neither a transaction nor a
@@ -52,7 +45,7 @@ use super::{
     macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors},
     row::RawRow,
 };
-use crate::interface::{DynamicRow, InsertResult, Statement, Value};
+use crate::interface::{DynamicRow, Statement, Value};
 
 /// A MySQL connection.
 pub type MySqlConnection = AsyncMysqlConnection;
@@ -72,7 +65,7 @@ executors! {
 
 // -------------------- Execution: called by `executors!` --------------------
 //
-// `executors!` calls these four functions by name to implement the traits.
+// `executors!` calls these three functions by name to implement the traits.
 
 async fn fetch(
     connection: &mut MySqlConnection,
@@ -87,32 +80,6 @@ async fn run(connection: &mut MySqlConnection, statement: Statement) -> Result<u
     let rows_affected = bind(statement)?.execute(connection).await?;
 
     Ok(rows_affected as u64)
-}
-
-async fn insert(
-    connection: &mut MySqlConnection,
-    statement: Statement,
-) -> Result<InsertResult, DieselError> {
-    // `AsyncMysqlConnection` does not expose the id in the server's reply, so it
-    // is queried. It is cleared first, or an insert that generates no id would
-    // report an earlier one.
-    connection.batch_execute("DO LAST_INSERT_ID(0)").await?;
-
-    let rows_affected = run(connection, statement).await?;
-
-    let rows = fetch(connection, "SELECT LAST_INSERT_ID()".into()).await?;
-    let id = match rows.first().and_then(|row| row.values().first()) {
-        Some(Value::UInt(id)) => i64::try_from(*id).map_err(|_| {
-            DieselError::Unsupported("the generated id exceeds the signed 64-bit range".into())
-        })?,
-        Some(Value::Int(id)) => *id,
-        _ => 0,
-    };
-
-    Ok(InsertResult {
-        rows_affected,
-        last_insert_id: (rows_affected > 0 && id != 0).then_some(id),
-    })
 }
 
 /// Runs a script of any number of statements.

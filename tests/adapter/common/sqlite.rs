@@ -39,7 +39,7 @@ where
 
 // -------------------- Insert --------------------
 
-/// Adds rows and reports the generated id where there is one.
+/// Adds rows and counts them.
 pub async fn insert<D>(db: &mut D)
 where
     D: Queries + Context<Target = Sqlite>,
@@ -59,48 +59,30 @@ where
     let inserted = send(db.execute_insert((sql.as_str(), params!["cat", 7])))
         .await
         .unwrap();
-    assert_eq!(
-        (inserted.rows_affected, inserted.last_insert_id),
-        (1, Some(3))
-    );
+    assert_eq!(inserted.rows_affected, 1);
 
     assert_violation(
         db.execute_insert((sql.as_str(), params!["cat", 8])).await,
         ConstraintKind::Unique,
     );
 
-    // Nothing inserted, so no id is left over from an earlier statement.
+    // A skipped row is not counted.
     let skipped = db
         .execute_insert(format!(
             "INSERT OR IGNORE INTO {table} (name) VALUES ('cat')"
         ))
         .await
         .unwrap();
-    assert_eq!((skipped.rows_affected, skipped.last_insert_id), (0, None));
+    assert_eq!(skipped.rows_affected, 0);
 
-    // An upsert that only updates inserts nothing either.
-    db.execute_sql("CREATE TABLE other (id INTEGER PRIMARY KEY)")
-        .await
-        .unwrap();
-    db.execute_insert("INSERT INTO other (id) VALUES (99)")
-        .await
-        .unwrap();
+    // An upsert that updates counts its row.
     let updated = db
         .execute_insert(format!(
             "INSERT INTO {table} (name) VALUES ('cat') ON CONFLICT (name) DO UPDATE SET age = 9"
         ))
         .await
         .unwrap();
-    assert_eq!((updated.rows_affected, updated.last_insert_id), (1, None));
-
-    db.execute_sql("CREATE TABLE no_rowid (name TEXT PRIMARY KEY) WITHOUT ROWID")
-        .await
-        .unwrap();
-    let no_rowid = db
-        .execute_insert("INSERT INTO no_rowid (name) VALUES ('ada')")
-        .await
-        .unwrap();
-    assert_eq!((no_rowid.rows_affected, no_rowid.last_insert_id), (1, None));
+    assert_eq!(updated.rows_affected, 1);
 
     let returned: Vec<(String, i32)> = send(db.execute_insert_returning((
         format!("INSERT INTO {table} (name, age) VALUES (?, ?) RETURNING name, age"),

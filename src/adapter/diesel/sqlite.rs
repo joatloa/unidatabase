@@ -34,7 +34,7 @@ use super::{
     macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors},
     row::RawRow,
 };
-use crate::interface::{DynamicRow, InsertResult, Statement, Value};
+use crate::interface::{DynamicRow, Statement, Value};
 
 /// An asynchronous SQLite connection.
 pub type SqliteConnection = SyncConnectionWrapper<diesel::SqliteConnection>;
@@ -54,7 +54,7 @@ executors! {
 
 // -------------------- Execution: called by `executors!` --------------------
 //
-// `executors!` calls these four functions by name to implement the traits.
+// `executors!` calls these three functions by name to implement the traits.
 
 async fn fetch(
     connection: &mut SqliteConnection,
@@ -69,39 +69,6 @@ async fn run(connection: &mut SqliteConnection, statement: Statement) -> Result<
     let rows_affected = bind(statement)?.execute(connection).await?;
 
     Ok(rows_affected as u64)
-}
-
-async fn insert(
-    connection: &mut SqliteConnection,
-    statement: Statement,
-) -> Result<InsertResult, DieselError> {
-    // All three steps run in one visit to Diesel's blocking thread.
-    let (rows_affected, id) = connection
-        .spawn_blocking(move |inner| {
-            // Clear the previous id, so that a statement which inserts nothing
-            // (an upsert that only updates) reports none.
-            // SAFETY: the handle is live for the whole closure, and setting the
-            // last row id does not disturb anything Diesel keeps about it.
-            unsafe {
-                inner.with_raw_connection(|handle| {
-                    libsqlite3_sys::sqlite3_set_last_insert_rowid(handle, 0)
-                })
-            };
-
-            let query = match bind(statement) {
-                Ok(query) => query,
-                Err(error) => return Ok(Err(error)),
-            };
-            let rows_affected = diesel::RunQueryDsl::execute(query, inner)?;
-
-            Ok(Ok((rows_affected as u64, inner.last_insert_rowid())))
-        })
-        .await??;
-
-    Ok(InsertResult {
-        rows_affected,
-        last_insert_id: id.map(|id| id.get()).filter(|_| rows_affected > 0),
-    })
 }
 
 /// Runs a script of any number of statements.

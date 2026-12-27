@@ -227,7 +227,10 @@ macro_rules! write_capability {
 write_capability! {
     /// Runs `INSERT` statements.
     ///
-    /// # Examples
+    /// # Generated ids
+    ///
+    /// [`InsertResult`] only counts rows. To read an id the database
+    /// generates, return it from the statement with `RETURNING`:
     ///
     /// ```
     /// use unidatabase::{ExecuteInsert, Postgres, params};
@@ -240,11 +243,39 @@ write_capability! {
     ///     db.execute_insert_returning((sql, params![name])).await
     /// }
     /// ```
+    ///
+    /// MySQL has no `RETURNING`. Ask with `LAST_INSERT_ID()` on the same
+    /// connection, which a transaction guarantees even on a pool:
+    ///
+    /// ```
+    /// use unidatabase::{ExecuteInsert, ExecuteSearch, MySql, Transactionable, params};
+    ///
+    /// async fn create<D>(db: &mut D, name: String) -> Result<i64, D::Error>
+    /// where
+    ///     D: Transactionable<Target = MySql>,
+    ///     D::Transaction: ExecuteInsert + ExecuteSearch,
+    /// {
+    ///     db.transaction(|tx| {
+    ///         Box::pin(async move {
+    ///             let sql = "INSERT INTO users (name) VALUES (?)";
+    ///             tx.execute_insert((sql, params![name])).await?;
+    ///             let rows: Vec<(i64,)> = tx.execute_search("SELECT LAST_INSERT_ID()").await?;
+    ///             Ok(rows[0].0)
+    ///         })
+    ///     })
+    ///     .await
+    /// }
+    /// ```
+    ///
+    /// `LAST_INSERT_ID()` only changes when `AUTO_INCREMENT` generates a
+    /// value. After a statement that generates none, it still holds an older
+    /// id, so check `rows_affected` if the insert can skip or update a row.
     executor ExecuteInsert,
     /// A statement that inserts rows into a database of kind `T`.
     input Insertable,
     run execute_insert, returning execute_insert_returning,
-    primitive insert, result InsertResult, wrap |result| result
+    primitive run, result InsertResult,
+    wrap |rows_affected| InsertResult { rows_affected }
 }
 
 write_capability! {

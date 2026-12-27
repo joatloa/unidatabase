@@ -5,9 +5,6 @@
 pub struct InsertResult {
     /// Number of rows inserted.
     pub rows_affected: u64,
-    /// The generated row id, when the database reports one. PostgreSQL does
-    /// not; use a `RETURNING` clause there.
-    pub last_insert_id: Option<i64>,
 }
 
 /// Outcome of [`execute_update`](crate::interface::ExecuteUpdate::execute_update).

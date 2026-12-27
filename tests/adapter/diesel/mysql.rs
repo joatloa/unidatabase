@@ -198,19 +198,3 @@ async fn booleans_are_integers() {
     let rows: Vec<(Value,)> = db.execute_search("SELECT ok FROM t").await.unwrap();
     assert_eq!(rows, [(Value::Int(1),)]);
 }
-
-/// Diesel asks with `LAST_INSERT_ID()`, which knows only generated ids.
-#[tokio::test]
-async fn explicit_ids() {
-    let Some(mut db) = pool() else { return };
-
-    db.execute_sql("CREATE TEMPORARY TABLE t (id INT AUTO_INCREMENT PRIMARY KEY)")
-        .await
-        .unwrap();
-
-    let result = db
-        .execute_insert("INSERT INTO t (id) VALUES (50)")
-        .await
-        .unwrap();
-    assert_eq!(result.last_insert_id, None);
-}

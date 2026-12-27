@@ -46,7 +46,7 @@ use super::{
 };
 use crate::adapter::columns::Columns;
 use crate::adapter::numeric::numeric_text;
-use crate::interface::{ColumnInfo, DynamicRow, InsertResult, Statement, Value, ValueType};
+use crate::interface::{ColumnInfo, DynamicRow, Statement, Value, ValueType};
 
 // -------------------- Executors --------------------
 //
@@ -70,7 +70,7 @@ executors! {
 
 // -------------------- Execution: called by `executors!` --------------------
 //
-// `executors!` calls these four functions by name to implement the traits.
+// `executors!` calls these three functions by name to implement the traits.
 
 async fn fetch(
     connection: &mut PgConnection,
@@ -94,16 +94,6 @@ async fn run(connection: &mut PgConnection, statement: Statement) -> Result<u64,
         .await?;
 
     Ok(result.rows_affected())
-}
-
-async fn insert(
-    connection: &mut PgConnection,
-    statement: Statement,
-) -> Result<InsertResult, SqlxError> {
-    Ok(InsertResult {
-        rows_affected: run(connection, statement).await?,
-        last_insert_id: None,
-    })
 }
 
 /// Runs a script of any number of statements.
