@@ -25,7 +25,7 @@ use std::{future::Future, pin::Pin, str::FromStr};
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use sqlx::{
-    Column, MySql, MySqlConnection, Row, TypeInfo, ValueRef,
+    Column, Connection, MySql, MySqlConnection, Row, TypeInfo, ValueRef,
     mysql::{MySqlArguments, MySqlRow, types::MySqlTime},
     query::Query,
     types::BigDecimal,
@@ -34,10 +34,10 @@ use sqlx::{
 use super::{
     SqlxError,
     lease::Lease,
-    macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors},
+    macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors, is_recorded},
 };
 use crate::adapter::columns::Columns;
-use crate::interface::{ColumnInfo, DynamicRow, Statement, Value, ValueType};
+use crate::interface::{ColumnInfo, DynamicRow, Migration, Statement, Value, ValueType};
 
 // -------------------- Executors --------------------
 //
@@ -100,6 +100,82 @@ fn run_script<'a>(
 
         Ok(())
     })
+}
+
+// -------------------- Migrations --------------------
+
+/// Named after the database, since MySQL's named locks are server-wide.
+const LOCK_NAME: &str = "CONCAT('unidatabase:', MD5(DATABASE()))";
+
+fn create_migration_table(
+    connection: &mut MySqlConnection,
+) -> BoxFuture<'_, Result<(), SqlxError>> {
+    Box::pin(async move {
+        run(connection, CREATE_MIGRATION_TABLE.into()).await?;
+
+        Ok(())
+    })
+}
+
+/// Schema changes commit implicitly, so the lock belongs to the session.
+fn migrate<'a>(
+    connection: &'a mut MySqlConnection,
+    migrations: &'a [Migration],
+) -> BoxFuture<'a, Result<(), SqlxError>> {
+    Box::pin(async move {
+        let lock = format!("SELECT GET_LOCK({LOCK_NAME}, 60)");
+        let acquired = fetch(connection, lock.into()).await?;
+        if acquired.first().and_then(|row| row.values().first()) != Some(&Value::Int(1)) {
+            return Err(
+                sqlx::Error::Protocol("timed out waiting for the migration lock".into()).into(),
+            );
+        }
+
+        let outcome = apply_all(connection, migrations).await;
+
+        let release = format!("SELECT RELEASE_LOCK({LOCK_NAME})");
+        let released = fetch(connection, release.into()).await;
+        outcome?;
+        released?;
+
+        Ok(())
+    })
+}
+
+async fn apply_all(
+    connection: &mut MySqlConnection,
+    migrations: &[Migration],
+) -> Result<(), SqlxError> {
+    create_migration_table(connection).await?;
+
+    for migration in migrations {
+        let mut transaction = Connection::begin(&mut *connection).await?;
+        apply_unrecorded(&mut transaction, migration).await?;
+        transaction.commit().await?;
+    }
+
+    Ok(())
+}
+
+/// Runs one migration and records it, unless it is already recorded.
+async fn apply_unrecorded(
+    connection: &mut MySqlConnection,
+    migration: &Migration,
+) -> Result<(), SqlxError> {
+    let applied = fetch(connection, SELECT_MIGRATIONS.into()).await?;
+    if is_recorded(&applied, &migration.id) {
+        return Ok(());
+    }
+    if !migration.up.trim().is_empty() {
+        run_script(connection, &migration.up).await?;
+    }
+    let record = Statement::new(
+        "INSERT INTO __unidatabase_migrations (id) VALUES (?)",
+        crate::params![migration.id.as_str()],
+    );
+    run(connection, record).await?;
+
+    Ok(())
 }
 
 // -------------------- Parameter binding --------------------

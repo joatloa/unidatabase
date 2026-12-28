@@ -33,6 +33,41 @@ pub trait ExecuteMigration: Context {
         migration: &Migration,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
+    /// Applies, in order, whichever of `migrations` are not yet applied.
+    ///
+    /// The SQLx and Diesel executors hold a database lock, so that concurrent
+    /// callers apply each migration once. PostgreSQL and SQLite release it
+    /// when the transaction ends; MySQL releases it when the call returns, so
+    /// a cancelled call keeps it until its connection closes.
+    ///
+    /// The default implementation takes no lock. Backends that can be migrated
+    /// by several processes should override it.
+    fn apply_pending(
+        &mut self,
+        migrations: &[Migration],
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        async move {
+            let applied = self.applied_migrations().await?;
+            for migration in migrations.iter().filter(|m| !applied.contains(&m.id)) {
+                self.apply_migration(migration).await?;
+            }
+            Ok(())
+        }
+    }
+
+    /// Records `id` as applied without running anything, for a schema that
+    /// another tool already created. Does nothing if it is already recorded.
+    ///
+    /// The default implementation applies a migration with an empty script.
+    fn mark_applied(&mut self, id: &str) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        let migration = Migration {
+            id: id.to_owned(),
+            up: String::new(),
+            down: None,
+        };
+        async move { self.apply_pending(std::slice::from_ref(&migration)).await }
+    }
+
     /// Runs the down script and removes the record. Does nothing if the
     /// migration has no down script.
     fn rollback_migration(
@@ -98,16 +133,14 @@ impl Migrator {
             .collect())
     }
 
-    /// Applies every pending migration.
+    /// Applies every pending migration, using
+    /// [`ExecuteMigration::apply_pending`] for locking.
     ///
     /// # Errors
     ///
     /// Stops at the first migration that fails.
     pub async fn run<D: ExecuteMigration>(&self, db: &mut D) -> Result<(), D::Error> {
-        for migration in self.pending(db).await? {
-            db.apply_migration(migration).await?;
-        }
-        Ok(())
+        db.apply_pending(&self.migrations).await
     }
 
     /// Rolls back the last applied migration that has a down script, and

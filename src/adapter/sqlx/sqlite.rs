@@ -21,8 +21,9 @@
 use std::sync::Arc;
 use std::{future::Future, pin::Pin};
 
+use sqlx::Transaction;
 use sqlx::{
-    Column, Row, Sqlite, SqliteConnection, TypeInfo, ValueRef,
+    Column, Connection, Row, Sqlite, SqliteConnection, TypeInfo, ValueRef,
     query::Query,
     sqlite::{SqliteArguments, SqliteRow},
 };
@@ -30,10 +31,10 @@ use sqlx::{
 use super::{
     SqlxError,
     lease::Lease,
-    macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors},
+    macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors, is_recorded},
 };
 use crate::adapter::columns::Columns;
-use crate::interface::{ColumnInfo, DynamicRow, Statement, Value, ValueType};
+use crate::interface::{ColumnInfo, DynamicRow, Migration, Statement, Value, ValueType};
 
 // -------------------- Executors --------------------
 //
@@ -96,6 +97,104 @@ fn run_script<'a>(
 
         Ok(())
     })
+}
+
+// -------------------- Migrations --------------------
+
+fn create_migration_table(
+    connection: &mut SqliteConnection,
+) -> BoxFuture<'_, Result<(), SqlxError>> {
+    Box::pin(async move {
+        run(connection, CREATE_MIGRATION_TABLE.into()).await?;
+
+        Ok(())
+    })
+}
+
+fn migrate<'a>(
+    connection: &'a mut SqliteConnection,
+    migrations: &'a [Migration],
+) -> BoxFuture<'a, Result<(), SqlxError>> {
+    Box::pin(async move {
+        create_migration_table(connection).await?;
+        let applied = fetch(connection, SELECT_MIGRATIONS.into()).await?;
+
+        for migration in migrations {
+            if is_recorded(&applied, &migration.id) {
+                continue;
+            }
+            apply_locked(connection, migration).await?;
+        }
+
+        Ok(())
+    })
+}
+
+/// Applies a migration while holding SQLite's write lock, taken at once so
+/// that other migrators wait for it. Each attempt waits for the connection's
+/// busy timeout, 5 seconds by default.
+async fn apply_locked(
+    connection: &mut SqliteConnection,
+    migration: &Migration,
+) -> Result<(), SqlxError> {
+    let mut attempts = 0;
+
+    loop {
+        let error = match Connection::begin_with(&mut *connection, "BEGIN IMMEDIATE").await {
+            Ok(transaction) => return finish(transaction, migration).await,
+            Err(error) => error,
+        };
+
+        match error {
+            // Already inside a transaction: only a savepoint is possible.
+            sqlx::Error::InvalidSavePointStatement => {
+                let transaction = Connection::begin(connection).await?;
+                return finish(transaction, migration).await;
+            }
+            // `SQLITE_BUSY`
+            sqlx::Error::Database(error)
+                if error.code().as_deref() == Some("5") && attempts < 12 =>
+            {
+                attempts += 1;
+            }
+            error => return Err(error.into()),
+        }
+    }
+}
+
+/// Applies the migration, unless another caller did while this one waited.
+async fn finish(
+    mut transaction: Transaction<'_, Sqlite>,
+    migration: &Migration,
+) -> Result<(), SqlxError> {
+    match apply_unrecorded(&mut transaction, migration).await {
+        Ok(()) => Ok(transaction.commit().await?),
+        Err(error) => {
+            let _ = transaction.rollback().await;
+            Err(error)
+        }
+    }
+}
+
+/// Runs one migration and records it, unless it is already recorded.
+async fn apply_unrecorded(
+    connection: &mut SqliteConnection,
+    migration: &Migration,
+) -> Result<(), SqlxError> {
+    let applied = fetch(connection, SELECT_MIGRATIONS.into()).await?;
+    if is_recorded(&applied, &migration.id) {
+        return Ok(());
+    }
+    if !migration.up.trim().is_empty() {
+        run_script(connection, &migration.up).await?;
+    }
+    let record = Statement::new(
+        "INSERT INTO __unidatabase_migrations (id) VALUES (?)",
+        crate::params![migration.id.as_str()],
+    );
+    run(connection, record).await?;
+
+    Ok(())
 }
 
 // -------------------- Parameter binding --------------------

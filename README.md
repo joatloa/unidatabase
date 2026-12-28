@@ -66,6 +66,8 @@ An application using your library lists the adapter under `[dependencies]` inste
 | `full` | All six adapters |
 | `uniquery` | Uniquery builders and nodes as inputs |
 | `uniquery-types` (default) | `uniquery`, plus its decimal, UUID, JSON and date and time values |
+| `derive` | `#[derive(FromRow)]` |
+| `chrono`, `uuid` | Decoding columns into those types |
 
 ## Quick start
 
@@ -199,9 +201,11 @@ where
 
 `Migrator` applies an ordered list of `Migration`s and can roll back the latest one that has a `down` script. The adapters record applied migrations in the `__unidatabase_migrations` table.
 
+`Migrator::run` holds a database lock in the SQLx and Diesel adapters, so several processes can start at once and each migration still runs once. To adopt a schema that another tool created, record its migrations with `ExecuteMigration::mark_applied`.
+
 ## Values, rows and errors
 
-Parameters and results use the `Value` enum, and `params!` builds a parameter list. Rows convert through `FromRow` into tuples of up to eight columns, `DynamicRow` or your own types.
+Parameters and results use the `Value` enum, and `params!` builds a parameter list. Rows convert through `FromRow` into tuples of up to eight columns, `DynamicRow` or your own types. With the `derive` feature, `#[derive(FromRow)]` matches struct fields to columns by name.
 
 Adapter errors (`SqlxError`, `DieselError`) implement `DatabaseError`, which offers `kind()` and `constraint()` for handling failures without depending on a driver.
 

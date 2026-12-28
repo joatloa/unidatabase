@@ -2,7 +2,7 @@
 
 use uniquery::{
     builder as build,
-    compiler::{CompiledQuery, MysqlDialect, PostgresDialect, SqlCompiler, SqliteDialect},
+    compiler::{CompiledQuery, DialectKind},
     node::{self, OperationNode, SqlValue},
 };
 
@@ -66,17 +66,18 @@ impl TryFrom<CompiledQuery> for Statement {
 /// Compiles a tree with the Uniquery dialect that matches `T`.
 fn compile<T: SqlTarget>(node: impl Into<OperationNode>) -> Result<Statement, CompileError> {
     let node = node.into();
-    let compiled = match T::DIALECT {
-        Dialect::MySql => MysqlDialect::compile_query(&node),
-        Dialect::Postgres => PostgresDialect::compile_query(&node),
-        Dialect::Sqlite => SqliteDialect::compile_query(&node),
+    let dialect = match T::DIALECT {
+        Dialect::MySql => DialectKind::Mysql,
+        Dialect::Postgres => DialectKind::Postgres,
+        Dialect::Sqlite => DialectKind::Sqlite,
         Dialect::Other => {
             return Err(CompileError::new(
                 "Uniquery has no compiler for this target's dialect",
             ));
         }
     };
-    compiled
+    dialect
+        .compile(&node)
         .map_err(|error| CompileError::new(error.to_string()))?
         .try_into()
 }

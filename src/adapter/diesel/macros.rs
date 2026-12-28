@@ -7,12 +7,20 @@ pub(crate) const CREATE_MIGRATION_TABLE: &str =
 
 pub(crate) const SELECT_MIGRATIONS: &str = "SELECT id FROM __unidatabase_migrations ORDER BY id";
 
+/// Whether `rows`, the result of [`SELECT_MIGRATIONS`], contains `id`.
+#[cfg(any(feature = "diesel-postgres", feature = "diesel-mysql"))]
+pub(crate) fn is_recorded(rows: &[crate::interface::DynamicRow], id: &str) -> bool {
+    rows.iter().any(|row| {
+        matches!(row.values().first(), Some(crate::interface::Value::Text(found)) if found == id)
+    })
+}
+
 // -------------------- Trait implementations --------------------
 
 /// Implements the interface for the executors of one database.
 ///
-/// The invoking module must define `fetch`, `run` and `run_script`,
-/// each taking the database's connection.
+/// The invoking module must define `fetch`, `run`, `run_script`,
+/// `create_migration_table` and `migrate`, each taking the database's connection.
 macro_rules! executors {
     (
         connection: $Connection:ty,
@@ -142,7 +150,7 @@ macro_rules! executors {
         impl $crate::interface::ExecuteMigration for $Executor {
             async fn applied_migrations(&mut self) -> Result<Vec<String>, Self::Error> {
                 let mut connection = Lease::<$Connection>::lease(self).await?;
-                run(&mut connection, CREATE_MIGRATION_TABLE.into()).await?;
+                create_migration_table(&mut connection).await?;
 
                 let rows = fetch(&mut connection, SELECT_MIGRATIONS.into()).await?;
 
@@ -152,6 +160,15 @@ macro_rules! executors {
                         Ok(id)
                     })
                     .collect()
+            }
+
+            async fn apply_pending(
+                &mut self,
+                migrations: &[$crate::interface::Migration],
+            ) -> Result<(), Self::Error> {
+                let mut connection = Lease::<$Connection>::lease(self).await?;
+
+                migrate(&mut connection, migrations).await
             }
 
             async fn apply_migration(

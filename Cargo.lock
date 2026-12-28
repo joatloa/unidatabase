@@ -2726,15 +2726,23 @@ dependencies = [
  "sqlx",
  "thiserror",
  "tokio",
+ "unidatabase-derive",
  "uniquery",
  "uuid",
 ]
 
 [[package]]
-name = "uniquery"
+name = "unidatabase-derive"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b398966e6da569edcb196f30c75678835cc05073a03c4203cb13ebad7b43d0d"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "uniquery"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "redundancy",

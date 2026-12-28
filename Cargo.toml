@@ -25,6 +25,8 @@ uuid = { version = "1", optional = true }
 serde = { version = "1", optional = true }
 serde_json = { version = "1", optional = true }
 
+unidatabase-derive = { version = "0.2.0", path = "derive", optional = true }
+
 # ----- Query Builders
 uniquery = { version = "0.2.0", optional = true }
 
@@ -45,9 +47,16 @@ criterion = { version = "0.5.1", features = ["async_tokio"] }
 [features]
 default = ["uniquery-types"]
 
+# `#[derive(FromRow)]`
+derive = ["dep:unidatabase-derive"]
+
+# Decoding into `chrono` and `uuid` types
+chrono = ["dep:chrono"]
+uuid = ["dep:uuid"]
+
 # Query
 uniquery = ["dep:uniquery"]
-uniquery-types = ["uniquery", "uniquery/chrono", "uniquery/uuid", "uniquery/decimal", "uniquery/json"]
+uniquery-types = ["uniquery", "chrono", "uuid", "uniquery/chrono", "uniquery/uuid", "uniquery/decimal", "uniquery/json"]
 
 # Adapters
 sqlx = ["dep:sqlx"]
@@ -101,3 +110,7 @@ path = "tests/adapter/sqlx/mod.rs"
 [[example]]
 name = "users"
 required-features = ["sqlx-sqlite"]
+
+# `DialectKind` and the `From` conversions are not released yet.
+[patch.crates-io]
+uniquery = { path = "../uniquery" }

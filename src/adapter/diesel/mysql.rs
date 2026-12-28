@@ -36,16 +36,17 @@ use diesel::{
     sql_types::{self, BigInt, Binary, Bool, Double, Nullable, Numeric, Text, Unsigned},
 };
 use diesel_async::{
-    AsyncMysqlConnection, RunQueryDsl, SimpleAsyncConnection, pooled_connection::deadpool::Pool,
+    AsyncConnection, AsyncMysqlConnection, RunQueryDsl, SimpleAsyncConnection,
+    pooled_connection::deadpool::Pool,
 };
 
 use super::{
     DieselError,
     lease::Lease,
-    macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors},
+    macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors, is_recorded},
     row::RawRow,
 };
-use crate::interface::{DynamicRow, Statement, Value};
+use crate::interface::{DynamicRow, Migration, Statement, Value};
 
 /// A MySQL connection.
 pub type MySqlConnection = AsyncMysqlConnection;
@@ -85,6 +86,82 @@ async fn run(connection: &mut MySqlConnection, statement: Statement) -> Result<u
 /// Runs a script of any number of statements.
 async fn run_script(connection: &mut MySqlConnection, script: &str) -> Result<(), DieselError> {
     connection.batch_execute(script).await?;
+
+    Ok(())
+}
+
+// -------------------- Migrations --------------------
+
+/// Named after the database, since MySQL's named locks are server-wide.
+const LOCK_NAME: &str = "CONCAT('unidatabase:', MD5(DATABASE()))";
+
+async fn create_migration_table(connection: &mut MySqlConnection) -> Result<(), DieselError> {
+    run(connection, CREATE_MIGRATION_TABLE.into()).await?;
+
+    Ok(())
+}
+
+/// Schema changes commit implicitly, so the lock belongs to the session.
+async fn migrate(
+    connection: &mut MySqlConnection,
+    migrations: &[Migration],
+) -> Result<(), DieselError> {
+    let lock = format!("SELECT GET_LOCK({LOCK_NAME}, 60) AS acquired");
+    let acquired = fetch(connection, lock.into()).await?;
+    if !matches!(
+        acquired.first().and_then(|row| row.values().first()),
+        Some(Value::Int(1))
+    ) {
+        return Err(diesel::result::Error::QueryBuilderError(
+            "timed out waiting for the migration lock".into(),
+        )
+        .into());
+    }
+
+    let outcome = apply_all(connection, migrations).await;
+
+    let release = format!("SELECT RELEASE_LOCK({LOCK_NAME}) AS released");
+    let released = fetch(connection, release.into()).await;
+    outcome?;
+    released?;
+
+    Ok(())
+}
+
+async fn apply_all(
+    connection: &mut MySqlConnection,
+    migrations: &[Migration],
+) -> Result<(), DieselError> {
+    create_migration_table(connection).await?;
+
+    for migration in migrations {
+        let migration = migration.clone();
+        AsyncConnection::transaction::<(), DieselError, _>(connection, async move |transaction| {
+            apply_unrecorded(transaction, &migration).await
+        })
+        .await?;
+    }
+
+    Ok(())
+}
+
+/// Runs one migration and records it, unless it is already recorded.
+async fn apply_unrecorded(
+    connection: &mut MySqlConnection,
+    migration: &Migration,
+) -> Result<(), DieselError> {
+    let applied = fetch(connection, SELECT_MIGRATIONS.into()).await?;
+    if is_recorded(&applied, &migration.id) {
+        return Ok(());
+    }
+    if !migration.up.trim().is_empty() {
+        run_script(connection, &migration.up).await?;
+    }
+    let record = Statement::new(
+        "INSERT INTO __unidatabase_migrations (id) VALUES (?)",
+        crate::params![migration.id.as_str()],
+    );
+    run(connection, record).await?;
 
     Ok(())
 }

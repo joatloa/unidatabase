@@ -30,18 +30,19 @@ use diesel::{
     sql_types::{self, BigInt, Binary, Bool, Double, Jsonb, Nullable, Numeric, SqlType, Text},
 };
 use diesel_async::{
-    AsyncPgConnection, RunQueryDsl, SimpleAsyncConnection, pooled_connection::deadpool::Pool,
+    AsyncConnection, AsyncPgConnection, RunQueryDsl, SimpleAsyncConnection,
+    pooled_connection::deadpool::Pool,
 };
 use uuid::Uuid;
 
 use super::{
     DieselError,
     lease::Lease,
-    macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors},
+    macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors, is_recorded},
     row::RawRow,
 };
 use crate::adapter::numeric::numeric_text;
-use crate::interface::{DynamicRow, Statement, Value, ValueType};
+use crate::interface::{DynamicRow, Migration, Statement, Value, ValueType};
 
 /// A PostgreSQL connection.
 pub type PgConnection = AsyncPgConnection;
@@ -81,6 +82,65 @@ async fn run(connection: &mut PgConnection, statement: Statement) -> Result<u64,
 /// Runs a script of any number of statements.
 async fn run_script(connection: &mut PgConnection, script: &str) -> Result<(), DieselError> {
     connection.batch_execute(script).await?;
+
+    Ok(())
+}
+
+// -------------------- Migrations --------------------
+
+/// Held until the transaction ends, so a cancelled call cannot leak it.
+const MIGRATION_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtext('__unidatabase_migrations'))";
+
+/// `CREATE TABLE IF NOT EXISTS` can fail when run concurrently, hence the lock.
+async fn create_migration_table(connection: &mut PgConnection) -> Result<(), DieselError> {
+    AsyncConnection::transaction::<(), DieselError, _>(connection, async move |transaction| {
+        run(transaction, MIGRATION_LOCK.into()).await?;
+        run(transaction, CREATE_MIGRATION_TABLE.into()).await?;
+        Ok(())
+    })
+    .await
+}
+
+async fn migrate(
+    connection: &mut PgConnection,
+    migrations: &[Migration],
+) -> Result<(), DieselError> {
+    create_migration_table(connection).await?;
+    let applied = fetch(connection, SELECT_MIGRATIONS.into()).await?;
+
+    for migration in migrations {
+        if is_recorded(&applied, &migration.id) {
+            continue;
+        }
+        let migration = migration.clone();
+        AsyncConnection::transaction::<(), DieselError, _>(connection, async move |transaction| {
+            run(transaction, MIGRATION_LOCK.into()).await?;
+            // Another caller may have applied it while this one waited.
+            apply_unrecorded(transaction, &migration).await
+        })
+        .await?;
+    }
+
+    Ok(())
+}
+
+/// Runs one migration and records it, unless it is already recorded.
+async fn apply_unrecorded(
+    connection: &mut PgConnection,
+    migration: &Migration,
+) -> Result<(), DieselError> {
+    let applied = fetch(connection, SELECT_MIGRATIONS.into()).await?;
+    if is_recorded(&applied, &migration.id) {
+        return Ok(());
+    }
+    if !migration.up.trim().is_empty() {
+        run_script(connection, &migration.up).await?;
+    }
+    let record = Statement::new(
+        "INSERT INTO __unidatabase_migrations (id) VALUES ($1)",
+        crate::params![migration.id.as_str()],
+    );
+    run(connection, record).await?;
 
     Ok(())
 }

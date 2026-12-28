@@ -113,6 +113,10 @@ impl DynamicRow {
 /// Implemented for `bool`, `i32`, `i64`, `u64`, `f64`, `String`, `Vec<u8>`,
 /// [`Value`] itself and `Option` of any of these. `NULL` decodes only into an
 /// `Option` or a `Value`.
+///
+/// The `chrono` feature adds `NaiveDate`, `NaiveTime`, `NaiveDateTime` and
+/// `DateTime<Utc>`; the `uuid` feature adds `Uuid`. Both are enabled by
+/// `uniquery-types`.
 pub trait FromValue: Sized {
     /// Converts the value.
     ///
@@ -213,11 +217,91 @@ impl FromValue for Vec<u8> {
     }
 }
 
+/// Text of a date or time, whether the driver reported a type for it or not.
+#[cfg(feature = "chrono")]
+fn temporal_text<'a>(value: &'a Value, expected: &str) -> Result<&'a str, DecodeError> {
+    match value {
+        Value::Text(v)
+        | Value::Date(v)
+        | Value::Time(v)
+        | Value::Timestamp(v)
+        | Value::TimestampTz(v) => Ok(v),
+        Value::Bytes(v) => std::str::from_utf8(v).map_err(|_| mismatch(expected, value)),
+        other => Err(mismatch(expected, other)),
+    }
+}
+
+#[cfg(feature = "chrono")]
+fn invalid(expected: &str, text: &str) -> DecodeError {
+    DecodeError::new(format!("expected {expected}, found `{text}`"))
+}
+
+#[cfg(feature = "chrono")]
+impl FromValue for chrono::NaiveDate {
+    fn from_value(value: Value) -> Result<Self, DecodeError> {
+        let text = temporal_text(&value, "a date")?;
+        Self::parse_from_str(text, "%Y-%m-%d").map_err(|_| invalid("a date", text))
+    }
+}
+
+#[cfg(feature = "chrono")]
+impl FromValue for chrono::NaiveTime {
+    fn from_value(value: Value) -> Result<Self, DecodeError> {
+        let text = temporal_text(&value, "a time")?;
+        Self::parse_from_str(text, "%H:%M:%S%.f").map_err(|_| invalid("a time", text))
+    }
+}
+
+/// Accepts a space or `T` between the date and the time, and no offset.
+#[cfg(feature = "chrono")]
+impl FromValue for chrono::NaiveDateTime {
+    fn from_value(value: Value) -> Result<Self, DecodeError> {
+        let text = temporal_text(&value, "a timestamp")?;
+        Self::parse_from_str(&text.replacen('T', " ", 1), "%Y-%m-%d %H:%M:%S%.f")
+            .map_err(|_| invalid("a timestamp", text))
+    }
+}
+
+/// Converts an offset to UTC. A timestamp without one is taken to be in UTC
+/// already, which is how SQLite's `CURRENT_TIMESTAMP` writes it.
+#[cfg(feature = "chrono")]
+impl FromValue for chrono::DateTime<chrono::Utc> {
+    fn from_value(value: Value) -> Result<Self, DecodeError> {
+        let text = temporal_text(&value, "a timestamp")?;
+        let spaced = text.replacen('T', " ", 1);
+        chrono::DateTime::parse_from_str(&spaced, "%Y-%m-%d %H:%M:%S%.f%#z")
+            .map(|time| time.with_timezone(&chrono::Utc))
+            .or_else(|_| {
+                chrono::NaiveDateTime::parse_from_str(&spaced, "%Y-%m-%d %H:%M:%S%.f")
+                    .map(|time| time.and_utc())
+            })
+            .map_err(|_| invalid("a timestamp", text))
+    }
+}
+
+/// Accepts the text form, or the 16 bytes of a binary column.
+#[cfg(feature = "uuid")]
+impl FromValue for uuid::Uuid {
+    fn from_value(value: Value) -> Result<Self, DecodeError> {
+        let parsed = match &value {
+            Value::Uuid(v) | Value::Text(v) => Self::try_parse(v),
+            Value::Bytes(v) if v.len() == 16 => Self::from_slice(v),
+            Value::Bytes(v) => Self::try_parse_ascii(v),
+            other => return Err(mismatch("a UUID", other)),
+        };
+        parsed.map_err(|error| DecodeError::new(format!("expected a UUID: {error}")))
+    }
+}
+
 /// Converts a result row into an application type.
 ///
 /// Every method that returns rows is generic over this trait. It is
 /// implemented for [`DynamicRow`] (no conversion) and for tuples of up to eight
 /// [`FromValue`] types, which are matched to columns by position.
+///
+/// With the `derive` feature, `#[derive(FromRow)]` implements it for a struct,
+/// matching each field to the column of the same name, or to the one given by
+/// `#[unidatabase(rename = "...")]`.
 ///
 /// # Examples
 ///

@@ -53,6 +53,8 @@
 //! * `sqlx-all` and `diesel-all` enable all three databases of one driver.
 //! * `full` enables all six adapters.
 //! * `uniquery` accepts Uniquery's builders and nodes as inputs.
+//! * `derive` adds `#[derive(FromRow)]`.
+//! * `chrono` and `uuid` decode columns into those types.
 //! * `uniquery-types` (default) enables `uniquery` with its decimal, UUID,
 //!   JSON and date and time values.
 //!
@@ -92,6 +94,10 @@ pub mod builder;
 
 pub mod interface;
 pub use interface::*;
+
+/// Implements [`FromRow`] for a struct with named fields.
+#[cfg(feature = "derive")]
+pub use unidatabase_derive::FromRow;
 
 #[cfg(all(doctest, feature = "sqlx-sqlite"))]
 #[doc = include_str!("../README.md")]

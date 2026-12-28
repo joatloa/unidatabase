@@ -1,0 +1,15 @@
+[package]
+name = "unidatabase-derive"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+description = "Derive macro for Unidatabase's FromRow"
+repository = "https://github.com/joatloa/unidatabase"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = "2"
