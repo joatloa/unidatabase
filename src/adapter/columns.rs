@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 use crate::interface::ColumnInfo;
 
+// -------------------- Columns --------------------
+
 /// Collects the columns of one row, reusing an earlier row's if they match.
 #[derive(Default)]
 pub(crate) struct Columns {

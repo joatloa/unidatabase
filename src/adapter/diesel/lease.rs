@@ -4,12 +4,13 @@
 use std::{future::Future, ops::DerefMut};
 
 use super::DieselError;
+use crate::adapter::session::Discard;
 
 // -------------------- Trait --------------------
 
 /// Borrows or checks out a connection of type `C`.
 pub(crate) trait Lease<C>: Send {
-    type Guard<'a>: DerefMut<Target = C> + Send
+    type Guard<'a>: DerefMut<Target = C> + Discard + Send
     where
         Self: 'a;
 

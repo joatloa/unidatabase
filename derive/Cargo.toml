@@ -2,6 +2,7 @@
 name = "unidatabase-derive"
 version = "0.2.0"
 edition = "2024"
+rust-version = "1.100"
 license = "MIT"
 description = "Derive macro for Unidatabase's FromRow"
 repository = "https://github.com/joatloa/unidatabase"

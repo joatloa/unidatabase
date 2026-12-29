@@ -123,27 +123,33 @@ where
 /// Twice: the second apply fails if the rollback left the table behind.
 pub async fn migration_lifecycle<D: ExecuteMigration>(db: &mut D, name: &str) {
     let table = format!("{name}_probe");
-    let migration = Migration {
-        id: name.to_owned(),
-        up: format!("CREATE TABLE {table} (label TEXT NOT NULL)"),
-        down: Some(format!("DROP TABLE IF EXISTS {table}")),
-    };
+    let migration = Migration::new(
+        name.to_owned(),
+        format!("CREATE TABLE {table} (label TEXT NOT NULL)"),
+    )
+    .with_down(format!("DROP TABLE IF EXISTS {table}"));
 
     // Clear anything left over from an earlier run.
-    db.rollback_migration(&migration).await.unwrap();
+    db.rollback_migration(&MigrationHistory::default(), &migration)
+        .await
+        .unwrap();
 
     for _ in 0..2 {
-        send(db.apply_migration(&migration)).await.unwrap();
+        send(db.apply_migration(&MigrationHistory::default(), &migration))
+            .await
+            .unwrap();
         assert!(
-            db.applied_migrations()
+            db.applied_migrations(&MigrationHistory::default())
                 .await
                 .unwrap()
                 .contains(&migration.id)
         );
 
-        send(db.rollback_migration(&migration)).await.unwrap();
+        send(db.rollback_migration(&MigrationHistory::default(), &migration))
+            .await
+            .unwrap();
         assert!(
-            !db.applied_migrations()
+            !db.applied_migrations(&MigrationHistory::default())
                 .await
                 .unwrap()
                 .contains(&migration.id)

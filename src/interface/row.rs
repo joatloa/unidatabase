@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use crate::interface::{DecodeError, Value};
 
+// -------------------- Columns and Rows --------------------
+
 /// Metadata of one result column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColumnInfo {
@@ -90,8 +92,7 @@ impl DynamicRow {
 
     /// The value of the first column with this name.
     pub fn get(&self, name: &str) -> Option<&Value> {
-        let index = self.columns.iter().position(|column| column.name == name)?;
-        self.values.get(index)
+        self.values.get(self.position(name)?)
     }
 
     /// Decodes the value of the first column with this name.
@@ -103,20 +104,45 @@ impl DynamicRow {
         let value = self
             .get(name)
             .ok_or_else(|| DecodeError::new(format!("no column named `{name}`")))?;
-        T::from_value(value.clone())
-            .map_err(|error| DecodeError::new(format!("column `{name}`: {error}")))
+        decode_column(name, value.clone())
+    }
+
+    /// Like [`try_get`](Self::try_get), but moves the value out of the row,
+    /// which avoids copying text and bytes. It leaves `NULL` behind, so read
+    /// each column once.
+    ///
+    /// # Errors
+    ///
+    /// Fails if there is no such column or its value is not a `T`.
+    pub fn try_take<T: FromValue>(&mut self, name: &str) -> Result<T, DecodeError> {
+        let index = self
+            .position(name)
+            .ok_or_else(|| DecodeError::new(format!("no column named `{name}`")))?;
+        let value = std::mem::replace(&mut self.values[index], Value::Null(None));
+        decode_column(name, value)
+    }
+
+    /// The position of the first column with this name.
+    fn position(&self, name: &str) -> Option<usize> {
+        self.columns.iter().position(|column| column.name == name)
     }
 }
 
+fn decode_column<T: FromValue>(name: &str, value: Value) -> Result<T, DecodeError> {
+    T::from_value(value).map_err(|error| DecodeError::new(format!("column `{name}`: {error}")))
+}
+
+// -------------------- Value Decoding --------------------
+
 /// Decodes a single [`Value`].
 ///
-/// Implemented for `bool`, `i32`, `i64`, `u64`, `f64`, `String`, `Vec<u8>`,
-/// [`Value`] itself and `Option` of any of these. `NULL` decodes only into an
-/// `Option` or a `Value`.
+/// Implemented for `bool`, the integers from `i8` to `i128` and from `u8` to
+/// `u64`, `f32`, `f64`, `String`, `Vec<u8>`, [`Value`] itself and `Option` of any
+/// of these. `NULL` decodes only into an `Option` or a `Value`.
 ///
 /// The `chrono` feature adds `NaiveDate`, `NaiveTime`, `NaiveDateTime` and
-/// `DateTime<Utc>`; the `uuid` feature adds `Uuid`. Both are enabled by
-/// `uniquery-types`.
+/// `DateTime<Utc>`; the `uuid` feature adds `Uuid`; the `json` feature adds
+/// `serde_json::Value`. All three are enabled by `uniquery-types`.
 pub trait FromValue: Sized {
     /// Converts the value.
     ///
@@ -151,6 +177,8 @@ impl<T: FromValue> FromValue for Option<T> {
     }
 }
 
+// -------------------- Scalar Decoding --------------------
+
 /// Booleans also decode from the integers 0 and 1, which is how SQLite and
 /// MySQL commonly store them.
 impl FromValue for bool {
@@ -180,7 +208,7 @@ macro_rules! from_integer {
     )*};
 }
 
-from_integer!(i32, i64, u64);
+from_integer!(i8, i16, i32, i64, i128, u8, u16, u32, u64);
 
 impl FromValue for f64 {
     fn from_value(value: Value) -> Result<Self, DecodeError> {
@@ -188,6 +216,18 @@ impl FromValue for f64 {
             Value::Float(v) => Ok(v),
             other => Err(mismatch("a float", &other)),
         }
+    }
+}
+
+/// Rounds to the nearest `f32`. Fails if the value is too large for one.
+impl FromValue for f32 {
+    fn from_value(value: Value) -> Result<Self, DecodeError> {
+        let wide = f64::from_value(value)?;
+        let narrow = wide as f32;
+        if narrow.is_infinite() && wide.is_finite() {
+            return Err(DecodeError::new("out of range for f32"));
+        }
+        Ok(narrow)
     }
 }
 
@@ -216,6 +256,8 @@ impl FromValue for Vec<u8> {
         }
     }
 }
+
+// -------------------- Temporal Decoding --------------------
 
 /// Text of a date or time, whether the driver reported a type for it or not.
 #[cfg(feature = "chrono")]
@@ -279,6 +321,8 @@ impl FromValue for chrono::DateTime<chrono::Utc> {
     }
 }
 
+// -------------------- UUID and JSON Decoding --------------------
+
 /// Accepts the text form, or the 16 bytes of a binary column.
 #[cfg(feature = "uuid")]
 impl FromValue for uuid::Uuid {
@@ -293,6 +337,21 @@ impl FromValue for uuid::Uuid {
     }
 }
 
+/// Parses JSON, which SQLite reports as text.
+#[cfg(feature = "json")]
+impl FromValue for serde_json::Value {
+    fn from_value(value: Value) -> Result<Self, DecodeError> {
+        let parsed = match &value {
+            Value::Json(v) | Value::Text(v) => serde_json::from_str(v),
+            Value::Bytes(v) => serde_json::from_slice(v),
+            other => return Err(mismatch("JSON", other)),
+        };
+        parsed.map_err(|error| DecodeError::new(format!("expected JSON: {error}")))
+    }
+}
+
+// -------------------- Row Decoding --------------------
+
 /// Converts a result row into an application type.
 ///
 /// Every method that returns rows is generic over this trait. It is
@@ -300,8 +359,16 @@ impl FromValue for uuid::Uuid {
 /// [`FromValue`] types, which are matched to columns by position.
 ///
 /// With the `derive` feature, `#[derive(FromRow)]` implements it for a struct,
-/// matching each field to the column of the same name, or to the one given by
-/// `#[unidatabase(rename = "...")]`.
+/// matching each field to the column of the same name. Attributes change how a
+/// field is read:
+///
+/// | Attribute | Effect |
+/// |---|---|
+/// | `#[unidatabase(rename = "...")]` | Reads another column |
+/// | `#[unidatabase(default)]` | Uses `Default` if there is no such column |
+/// | `#[unidatabase(skip)]` | Always uses `Default` |
+/// | `#[unidatabase(flatten)]` | Reads a nested [`FromRow`] type from the same row |
+/// | `#[unidatabase(try_from = "T")]` | Reads a `T` and converts it with `TryFrom` |
 ///
 /// # Examples
 ///
@@ -314,10 +381,10 @@ impl FromValue for uuid::Uuid {
 /// }
 ///
 /// impl FromRow for User {
-///     fn from_row(row: DynamicRow) -> Result<Self, DecodeError> {
+///     fn from_row(mut row: DynamicRow) -> Result<Self, DecodeError> {
 ///         Ok(Self {
-///             id: row.try_get("id")?,
-///             nickname: row.try_get("nickname")?,
+///             id: row.try_take("id")?,
+///             nickname: row.try_take("nickname")?,
 ///         })
 ///     }
 /// }

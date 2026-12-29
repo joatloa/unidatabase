@@ -5,6 +5,8 @@ use std::future::Future;
 use super::query::decode;
 use crate::interface::{CompileError, Compiled, Context, Driver, FromRow, SqlTarget, Statement};
 
+// -------------------- Execute SQL --------------------
+
 /// Runs arbitrary SQL, with bound parameters.
 ///
 /// Use it for anything without a more specific capability, such as `PRAGMA`
@@ -66,6 +68,8 @@ where
         async move { decode(self.fetch(statement).await?) }
     }
 }
+
+// -------------------- Sqlable --------------------
 
 /// SQL that can be run on a database of kind `T` through [`ExecuteSql`].
 ///

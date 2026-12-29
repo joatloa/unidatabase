@@ -13,6 +13,8 @@ use crate::interface::{
     TypeCreatable, TypeDroppable, Updatable, Value, ViewCreatable, ViewDroppable,
 };
 
+// -------------------- Conversions --------------------
+
 impl TryFrom<SqlValue> for Value {
     type Error = CompileError;
 
@@ -21,6 +23,7 @@ impl TryFrom<SqlValue> for Value {
             SqlValue::Null => Value::Null(None),
             SqlValue::Bool(v) => Value::Bool(v),
             SqlValue::Int(v) => Value::Int(v),
+            SqlValue::UInt(v) => Value::UInt(v),
             SqlValue::Float(v) => Value::Float(v),
             SqlValue::Text(v) => Value::Text(v),
             SqlValue::Bytes(v) => Value::Bytes(v),
@@ -63,9 +66,10 @@ impl TryFrom<CompiledQuery> for Statement {
     }
 }
 
+// -------------------- Compilation --------------------
+
 /// Compiles a tree with the Uniquery dialect that matches `T`.
 fn compile<T: SqlTarget>(node: impl Into<OperationNode>) -> Result<Statement, CompileError> {
-    let node = node.into();
     let dialect = match T::DIALECT {
         Dialect::MySql => DialectKind::Mysql,
         Dialect::Postgres => DialectKind::Postgres,
@@ -76,8 +80,14 @@ fn compile<T: SqlTarget>(node: impl Into<OperationNode>) -> Result<Statement, Co
             ));
         }
     };
-    dialect
-        .compile(&node)
+    let node = node.into();
+    let query = if cfg!(feature = "strict") {
+        dialect.compile_strict(&node)
+    } else {
+        // Owned, so that the bound values are moved and not cloned.
+        dialect.compile_owned(node)
+    };
+    query
         .map_err(|error| CompileError::new(error.to_string()))?
         .try_into()
 }
@@ -91,6 +101,8 @@ macro_rules! inputs {
         }
     )+};
 }
+
+// -------------------- Builder Inputs --------------------
 
 inputs!(Searchable: build::Select, node::SelectQueryNode);
 inputs!(Insertable: build::Insert, node::InsertQueryNode);

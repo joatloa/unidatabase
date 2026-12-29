@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+// -------------------- Error Kinds --------------------
+
 /// The broad category of a failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18,6 +20,8 @@ pub enum ErrorKind {
     Decode,
     /// The backend does not support the operation or value.
     Unsupported,
+    /// Migrations are invalid or could not be applied.
+    Migration,
 }
 
 impl fmt::Display for ErrorKind {
@@ -40,6 +44,8 @@ pub enum ConstraintKind {
     Check,
 }
 
+// -------------------- Database Error Trait --------------------
+
 /// What every executor error offers to generic code.
 ///
 /// An executor error must also convert from [`CompileError`] and
@@ -51,6 +57,8 @@ pub trait DatabaseError: std::error::Error + Send + Sync + 'static {
     /// The violated constraint, if the database reported one.
     fn constraint(&self) -> Option<ConstraintKind>;
 }
+
+// -------------------- Compile and Decode Errors --------------------
 
 /// An input could not be turned into a statement.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -83,6 +91,8 @@ impl DecodeError {
         }
     }
 }
+
+// -------------------- Error --------------------
 
 /// A ready-made executor error, for custom backends and for applications that
 /// normalize errors from several backends.
@@ -129,6 +139,8 @@ impl DatabaseError for Error {
         self.constraint
     }
 }
+
+// -------------------- Conversions --------------------
 
 impl From<CompileError> for Error {
     fn from(error: CompileError) -> Self {

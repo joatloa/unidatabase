@@ -4,8 +4,12 @@ use std::future::Future;
 
 use crate::interface::{Adapter, CompileError, DatabaseError, DecodeError, DynamicRow, Target};
 
+// -------------------- Types --------------------
+
 /// What [`Target::Compiled`] is for the target of the executor `C`.
 pub type Compiled<C> = <<C as Context>::Target as Target>::Compiled;
+
+// -------------------- Traits --------------------
 
 /// Anything that executes operations: a connection, a pool or a transaction.
 ///

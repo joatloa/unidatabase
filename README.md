@@ -42,7 +42,7 @@ A library should not enable any adapter feature. It only needs the traits and ty
 ```toml
 [dependencies]
 unidatabase = "=0.2.0"
-uniquery = "0.2" # if you build queries with Uniquery
+uniquery = "0.3" # if you build queries with Uniquery
 ```
 
 The default `uniquery-types` feature brings in Uniquery. If you only use hand-written SQL, set `default-features = false`.
@@ -66,8 +66,9 @@ An application using your library lists the adapter under `[dependencies]` inste
 | `full` | All six adapters |
 | `uniquery` | Uniquery builders and nodes as inputs |
 | `uniquery-types` (default) | `uniquery`, plus its decimal, UUID, JSON and date and time values |
+| `strict` | Fails on Uniquery clauses that the database does not have, instead of sending them. Meant for tests |
 | `derive` | `#[derive(FromRow)]` |
-| `chrono`, `uuid` | Decoding columns into those types |
+| `chrono`, `uuid`, `json` | Decoding columns into `chrono`, `uuid` and `serde_json` types |
 
 ## Quick start
 
@@ -132,20 +133,7 @@ Schema statements have their own pairs, such as `ExecuteCreateTable` and `TableC
 
 To receive the rows of a `RETURNING` clause, use the `_returning` form, such as `execute_insert_returning`. The plain form discards them.
 
-Unidatabase does not check whether a database supports a clause inside a statement. For example, MySQL has no `RETURNING` on `INSERT`, yet `execute_insert_returning` is still available on a MySQL executor. Code like this compiles and then fails when it runs:
-
-```rust
-use unidatabase::{ExecuteInsert, MySql, params};
-
-async fn create_user<D>(db: &mut D, name: &str) -> Result<Vec<(i64,)>, D::Error>
-where
-    D: ExecuteInsert<Target = MySql>,
-{
-    // MySQL rejects this statement.
-    let sql = "INSERT INTO users (name) VALUES (?) RETURNING id";
-    db.execute_insert_returning((sql, params![name])).await
-}
-```
+The `_returning` methods need a database that has the clause (`SupportsReturning`), so they do not compile for MySQL. Other clauses inside a statement are not checked, unless you enable the `strict` feature, for example in your tests. MariaDB uses the MySQL adapters and has `RETURNING` on some statements: run those with `execute_sql_returning`, which is always available.
 
 To get a generated id on MySQL, run `SELECT LAST_INSERT_ID()` on the same connection after the insert, for example inside a transaction.
 
@@ -179,7 +167,9 @@ A custom SQL backend implements `Context` and the two methods of `Driver` (`fetc
 
 `Poolable::acquire` hands out a dedicated connection from a pool.
 
-`Transactionable::transaction` commits when the callback returns `Ok` and rolls back when it returns `Err`. A transaction started inside the callback becomes a savepoint.
+A reference to a pool is an executor too, so a shared pool needs no cloning: `query.execute(&mut &pool)`.
+
+`Transactionable::transaction` commits when the callback returns `Ok` and rolls back when it returns `Err`. The error can be your own type, if it converts from the executor's. A transaction started inside the callback becomes a savepoint.
 
 ```rust
 use unidatabase::{ExecuteSql, SqlTarget, Transactionable};
@@ -190,22 +180,35 @@ where
     D::Target: SqlTarget,
     D::Transaction: ExecuteSql,
 {
-    db.transaction(|tx| {
-        Box::pin(async move {
-            tx.execute_sql("INSERT INTO accounts (balance) VALUES (100)").await
-        })
+    db.transaction(async |tx| {
+        tx.execute_sql("INSERT INTO accounts (balance) VALUES (100)").await
     })
     .await
 }
 ```
 
-`Migrator` applies an ordered list of `Migration`s and can roll back the latest one that has a `down` script. The adapters record applied migrations in the `__unidatabase_migrations` table.
+On SQLite, a transaction takes the write lock when it begins, so that concurrent transactions wait for each other instead of failing with `database is locked`. How long they wait is the connection's busy timeout, which is 5 seconds in SQLx and **zero in Diesel**: set `PRAGMA busy_timeout` there. For a transaction that only reads, use `transaction_with(TransactionOptions::new().read_only(), ...)`, which takes no write lock.
 
-`Migrator::run` holds a database lock in the SQLx and Diesel adapters, so several processes can start at once and each migration still runs once. To adopt a schema that another tool created, record its migrations with `ExecuteMigration::mark_applied`.
+`Migrator` applies an ordered list of `Migration`s and can roll back the latest one that has a `down` script. Applied migrations are recorded in the `__unidatabase_migrations` table together with a checksum, and `Migrator::run` fails if the script of an applied migration has changed. Libraries should record theirs in a table of their own:
+
+```rust
+use unidatabase::{Migration, MigrationError, MigrationHistory, Migrator};
+
+fn migrator() -> Result<Migrator, MigrationError> {
+    let users = Migration::new("0001_users", "CREATE TABLE users (id INTEGER PRIMARY KEY)")
+        .with_down("DROP TABLE users");
+
+    Ok(Migrator::new(vec![users])?.with_history(MigrationHistory::new("my_library_migrations")?))
+}
+```
+
+The SQLx and Diesel adapters hold a database lock while they apply or roll back migrations, so several processes can start at once and each migration still runs once. To adopt a schema that another tool created, record its migrations with `ExecuteMigration::mark_applied`.
 
 ## Values, rows and errors
 
-Parameters and results use the `Value` enum, and `params!` builds a parameter list. Rows convert through `FromRow` into tuples of up to eight columns, `DynamicRow` or your own types. With the `derive` feature, `#[derive(FromRow)]` matches struct fields to columns by name.
+Parameters and results use the `Value` enum, and `params!` builds a parameter list. Rows convert through `FromRow` into tuples of up to eight columns, `DynamicRow` or your own types. With the `derive` feature, `#[derive(FromRow)]` matches struct fields to columns by name, and supports `rename`, `default`, `skip`, `flatten` and `try_from`.
+
+`execute_one` and `execute_optional` return a single row instead of a `Vec`. `exactly_one` and `at_most_one` do the same for the rows of a `RETURNING` clause.
 
 Adapter errors (`SqlxError`, `DieselError`) implement `DatabaseError`, which offers `kind()` and `constraint()` for handling failures without depending on a driver.
 
@@ -225,6 +228,7 @@ Some operations exist only where the database has them, which is checked at comp
 
 | Operation | SQLite | PostgreSQL | MySQL |
 |---|:---:|:---:|:---:|
+| `RETURNING` | Yes | Yes | No |
 | Schemas | No | Yes | Yes |
 | `MERGE` | No | Yes | No |
 | User-defined types | No | Yes | No |
@@ -232,7 +236,7 @@ Some operations exist only where the database has them, which is checked at comp
 
 `MERGE` needs PostgreSQL 15 or later, and `RETURNING` on it needs PostgreSQL 17.
 
-MySQL commits schema changes implicitly, so neither a transaction nor a failed migration can undo them.
+MySQL commits schema changes implicitly, so neither a transaction nor a failed migration can undo them. Keep each MySQL migration to one schema change, so that a failure cannot leave it half applied.
 
 ## Performance
 

@@ -7,8 +7,11 @@
 
 use crate::interface::{Context, Statement};
 
+// -------------------- Adapters and Dialects --------------------
+
 /// Identifies the driver library behind an executor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Adapter {
     /// SQLx.
     Sqlx,
@@ -20,6 +23,7 @@ pub enum Adapter {
 
 /// Identifies the language a database speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Dialect {
     /// MySQL.
     MySql,
@@ -30,6 +34,8 @@ pub enum Dialect {
     /// A dialect without a built-in variant, or a database without SQL.
     Other,
 }
+
+// -------------------- Targets --------------------
 
 /// A kind of database that inputs compile for.
 ///
@@ -93,11 +99,20 @@ impl Target for Sqlite {
     const DIALECT: Dialect = Dialect::Sqlite;
 }
 
+// -------------------- Dialect Capabilities --------------------
+
 /// The target has `CREATE SCHEMA` and `DROP SCHEMA`.
 pub trait SupportsSchemas: Target {}
 
 /// The target has `MERGE`.
 pub trait SupportsMerge: Target {}
+
+/// The target has `RETURNING` on `INSERT`, `UPDATE` and `DELETE`.
+///
+/// MySQL does not. MariaDB, which uses the same drivers, has it on some
+/// statements: run those with
+/// [`execute_sql_returning`](crate::interface::ExecuteSql::execute_sql_returning).
+pub trait SupportsReturning: Target {}
 
 /// The target has user-defined types.
 pub trait SupportsTypes: Target {}
@@ -108,8 +123,12 @@ pub trait SupportsMaterializedViews: Target {}
 impl SupportsSchemas for MySql {}
 impl SupportsSchemas for Postgres {}
 impl SupportsMerge for Postgres {}
+impl SupportsReturning for Postgres {}
+impl SupportsReturning for Sqlite {}
 impl SupportsTypes for Postgres {}
 impl SupportsMaterializedViews for Postgres {}
+
+// -------------------- Backend --------------------
 
 /// Runtime identity of an executor, for code that branches on it.
 ///

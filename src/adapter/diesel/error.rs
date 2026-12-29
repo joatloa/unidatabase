@@ -1,11 +1,14 @@
 //! The error type of the Diesel executors.
 
-use crate::interface::{CompileError, ConstraintKind, DatabaseError, DecodeError, ErrorKind};
+use crate::interface::{
+    CompileError, ConstraintKind, DatabaseError, DecodeError, ErrorKind, MigrationError,
+};
 
 // -------------------- Error --------------------
 
 /// Errors returned by the Diesel executors.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum DieselError {
     /// An error reported by Diesel.
     #[error("Diesel error: {0}")]
@@ -13,6 +16,13 @@ pub enum DieselError {
     /// A connection could not be acquired from the pool.
     #[error("Diesel pool error: {0}")]
     Pool(String),
+    /// A transaction failed and could not be rolled back. The database discards
+    /// it once the connection closes.
+    #[error("rollback failed: {0}")]
+    Rollback(#[source] diesel::result::Error),
+    /// Migrations could not be applied.
+    #[error(transparent)]
+    Migration(#[from] MigrationError),
     /// An input could not be compiled.
     #[error(transparent)]
     Compile(#[from] CompileError),
@@ -42,6 +52,8 @@ impl DatabaseError for DieselError {
                 _ => ErrorKind::Execute,
             },
             Self::Pool(_) => ErrorKind::Connection,
+            Self::Rollback(_) => ErrorKind::Connection,
+            Self::Migration(_) => ErrorKind::Migration,
             Self::Compile(_) => ErrorKind::Compile,
             Self::Decode(_) => ErrorKind::Decode,
             Self::Bind(_) => ErrorKind::Bind,

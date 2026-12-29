@@ -6,7 +6,8 @@ use crate::{
     DecodeError,
     interface::{
         CompileError, Compiled, Context, DeleteResult, Driver, DynamicRow, FromRow, InsertResult,
-        MergeResult, SupportsMerge, Target, UpdateResult,
+        MergeResult, SupportsMerge, SupportsReturning, Target, UpdateResult, at_most_one,
+        exactly_one,
     },
 };
 
@@ -45,6 +46,34 @@ pub trait ExecuteSearch: Context {
         &mut self,
         statement: impl Into<Compiled<Self>> + Send,
     ) -> impl Future<Output = Result<Vec<R>, Self::Error>> + Send;
+
+    /// Runs a statement that returns exactly one row, such as an aggregate.
+    ///
+    /// # Errors
+    ///
+    /// As [`execute_search`](Self::execute_search), and if there is no row or
+    /// more than one.
+    fn execute_search_one<R: FromRow + Send>(
+        &mut self,
+        statement: impl Into<Compiled<Self>> + Send,
+    ) -> impl Future<Output = Result<R, Self::Error>> + Send {
+        let statement = statement.into();
+        async move { Ok(exactly_one(self.execute_search(statement).await?)?) }
+    }
+
+    /// Runs a statement that returns one row or none, such as a lookup by key.
+    ///
+    /// # Errors
+    ///
+    /// As [`execute_search`](Self::execute_search), and if there is more than
+    /// one row.
+    fn execute_search_optional<R: FromRow + Send>(
+        &mut self,
+        statement: impl Into<Compiled<Self>> + Send,
+    ) -> impl Future<Output = Result<Option<R>, Self::Error>> + Send {
+        let statement = statement.into();
+        async move { Ok(at_most_one(self.execute_search(statement).await?)?) }
+    }
 }
 
 impl<D: Driver> ExecuteSearch for D {
@@ -112,6 +141,34 @@ pub trait Searchable<T: Target>: Sized {
         let compiled = self.into_compiled();
         async move { executor.execute_search(compiled?).await }
     }
+
+    /// Like [`execute`](Self::execute), for a query that returns exactly one
+    /// row.
+    ///
+    /// # Errors
+    ///
+    /// As [`execute`](Self::execute), and if there is no row or more than one.
+    fn execute_one<R: FromRow + Send, E: ExecuteSearch<Target = T>>(
+        self,
+        executor: &mut E,
+    ) -> impl Future<Output = Result<R, E::Error>> + Send {
+        let compiled = self.into_compiled();
+        async move { executor.execute_search_one(compiled?).await }
+    }
+
+    /// Like [`execute`](Self::execute), for a query that returns one row or
+    /// none.
+    ///
+    /// # Errors
+    ///
+    /// As [`execute`](Self::execute), and if there is more than one row.
+    fn execute_optional<R: FromRow + Send, E: ExecuteSearch<Target = T>>(
+        self,
+        executor: &mut E,
+    ) -> impl Future<Output = Result<Option<R>, E::Error>> + Send {
+        let compiled = self.into_compiled();
+        async move { executor.execute_search_optional(compiled?).await }
+    }
 }
 
 // -------------------- Writes --------------------
@@ -149,7 +206,9 @@ macro_rules! write_capability {
             fn $returning<R: FromRow>(
                 &mut self,
                 statement: impl Into<Compiled<Self>> + Send,
-            ) -> impl Future<Output = Result<Vec<R>, Self::Error>> + Send;
+            ) -> impl Future<Output = Result<Vec<R>, Self::Error>> + Send
+            where
+                Self::Target: SupportsReturning;
         }
 
         impl<D: Driver> $Executor for D
@@ -166,7 +225,10 @@ macro_rules! write_capability {
             fn $returning<R: FromRow>(
                 &mut self,
                 statement: impl Into<Compiled<Self>> + Send,
-            ) -> impl Future<Output = Result<Vec<R>, Self::Error>> + Send {
+            ) -> impl Future<Output = Result<Vec<R>, Self::Error>> + Send
+            where
+                Self::Target: SupportsReturning,
+            {
                 let statement = statement.into();
                 async move { decode(self.fetch(statement).await?) }
             }
@@ -216,7 +278,10 @@ macro_rules! write_capability {
             fn execute_returning<R: FromRow, E: $Executor<Target = T>>(
                 self,
                 executor: &mut E,
-            ) -> impl Future<Output = Result<Vec<R>, E::Error>> + Send {
+            ) -> impl Future<Output = Result<Vec<R>, E::Error>> + Send
+            where
+                T: SupportsReturning,
+            {
                 let compiled = self.into_compiled();
                 async move { executor.$returning(compiled?).await }
             }
@@ -244,7 +309,20 @@ write_capability! {
     /// }
     /// ```
     ///
-    /// MySQL has no `RETURNING`. Ask with `LAST_INSERT_ID()` on the same
+    /// MySQL has no `RETURNING`, so this does not compile for it:
+    ///
+    /// ```compile_fail
+    /// use unidatabase::{ExecuteInsert, MySql};
+    ///
+    /// async fn create<D>(db: &mut D) -> Result<Vec<(i64,)>, D::Error>
+    /// where
+    ///     D: ExecuteInsert<Target = MySql>,
+    /// {
+    ///     db.execute_insert_returning("INSERT INTO users () VALUES () RETURNING id").await
+    /// }
+    /// ```
+    ///
+    /// Ask with `LAST_INSERT_ID()` on the same
     /// connection, which a transaction guarantees even on a pool:
     ///
     /// ```
@@ -255,13 +333,11 @@ write_capability! {
     ///     D: Transactionable<Target = MySql>,
     ///     D::Transaction: ExecuteInsert + ExecuteSearch,
     /// {
-    ///     db.transaction(|tx| {
-    ///         Box::pin(async move {
-    ///             let sql = "INSERT INTO users (name) VALUES (?)";
-    ///             tx.execute_insert((sql, params![name])).await?;
-    ///             let rows: Vec<(i64,)> = tx.execute_search("SELECT LAST_INSERT_ID()").await?;
-    ///             Ok(rows[0].0)
-    ///         })
+    ///     db.transaction(async move |tx| {
+    ///         let sql = "INSERT INTO users (name) VALUES (?)";
+    ///         tx.execute_insert((sql, params![name])).await?;
+    ///         let (id,) = tx.execute_search_one("SELECT LAST_INSERT_ID()").await?;
+    ///         Ok(id)
     ///     })
     ///     .await
     /// }

@@ -1,7 +1,11 @@
 //! The tables and statements both adapters are measured with.
 
+// -------------------- Constants --------------------
+
 /// Rows in the `narrow` and `wide` tables, and how many are fetched.
 pub const ROWS: [usize; 3] = [1, 100, 10_000];
+
+// -------------------- Placeholders --------------------
 
 /// How a database writes its `n`th placeholder, counting from one.
 pub type Placeholder = fn(usize) -> String;
@@ -19,6 +23,8 @@ pub fn question_mark(_: usize) -> String {
 fn list(count: usize, item: impl Fn(usize) -> String) -> String {
     (1..=count).map(item).collect::<Vec<_>>().join(", ")
 }
+
+// -------------------- Statements --------------------
 
 /// Creates and fills the temporary tables.
 pub fn schema() -> Vec<String> {

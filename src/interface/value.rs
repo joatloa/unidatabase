@@ -1,5 +1,7 @@
 //! The single value type used for both parameters and results.
 
+// -------------------- Value Types --------------------
+
 /// The type of a [`Value`], also carried by typed `NULL`s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -33,6 +35,8 @@ pub enum ValueType {
     /// Date and time with a time zone.
     TimestampTz,
 }
+
+// -------------------- Values --------------------
 
 /// An owned, backend-neutral database value.
 ///
@@ -120,6 +124,8 @@ impl Value {
         })
     }
 }
+
+// -------------------- Conversions --------------------
 
 /// A Rust type with a fixed [`ValueType`], so that `None` of that type becomes
 /// a typed `NULL`.

@@ -32,21 +32,22 @@ use std::{future::Future, pin::Pin, str::FromStr};
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use sqlx::{
-    Column, Connection, Database, Encode, PgConnection, Postgres, Row, Type, TypeInfo, ValueRef,
+    Column, Connection, Database, Encode, PgConnection, Postgres, Row, Transaction, Type, TypeInfo,
+    ValueRef,
     encode::IsNull,
     postgres::{PgArguments, PgRow, PgTypeInfo, PgTypeKind},
     query::Query,
     types::{BigDecimal, JsonValue, Uuid},
 };
 
-use super::{
-    SqlxError,
-    lease::Lease,
-    macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors, is_recorded},
-};
-use crate::adapter::columns::Columns;
+use super::{SqlxError, lease::Lease, macros::executors};
 use crate::adapter::numeric::numeric_text;
-use crate::interface::{ColumnInfo, DynamicRow, Migration, Statement, Value, ValueType};
+use crate::adapter::{
+    columns::Columns,
+    migrations::{self, MigrationConnection},
+    session::Session,
+};
+use crate::interface::{ColumnInfo, DynamicRow, Statement, TransactionOptions, Value, ValueType};
 
 // -------------------- Executors --------------------
 //
@@ -65,12 +66,11 @@ executors! {
     database: Postgres,
     connection: PgConnection,
     target: crate::interface::Postgres,
-    placeholder: "$1",
 }
 
 // -------------------- Execution: called by `executors!` --------------------
 //
-// `executors!` calls these three functions by name to implement the traits.
+// `executors!` calls these functions by name to implement the traits.
 
 async fn fetch(
     connection: &mut PgConnection,
@@ -96,89 +96,36 @@ async fn run(connection: &mut PgConnection, statement: Statement) -> Result<u64,
     Ok(result.rows_affected())
 }
 
-/// Runs a script of any number of statements.
-///
-/// The future is boxed, with the `Send` bound stated, because the compiler
-/// cannot prove it for SQLx's executor inside a generic `async fn`.
-fn run_script<'a>(
-    connection: &'a mut PgConnection,
-    script: &'a str,
-) -> BoxFuture<'a, Result<(), SqlxError>> {
-    let execution = sqlx::Executor::execute(connection, sqlx::raw_sql(script));
-
-    Box::pin(async move {
-        execution.await?;
-
-        Ok(())
-    })
-}
-
-// -------------------- Migrations --------------------
-
-/// Held until the transaction ends, so a cancelled call cannot leak it.
-const MIGRATION_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtext('__unidatabase_migrations'))";
-
-/// `CREATE TABLE IF NOT EXISTS` can fail when run concurrently, hence the lock.
-fn create_migration_table(connection: &mut PgConnection) -> BoxFuture<'_, Result<(), SqlxError>> {
-    Box::pin(async move {
-        let mut transaction = Connection::begin(connection).await?;
-        run(&mut transaction, MIGRATION_LOCK.into()).await?;
-        run(&mut transaction, CREATE_MIGRATION_TABLE.into()).await?;
-        transaction.commit().await?;
-
-        Ok(())
-    })
-}
-
-fn migrate<'a>(
-    connection: &'a mut PgConnection,
-    migrations: &'a [Migration],
-) -> BoxFuture<'a, Result<(), SqlxError>> {
-    Box::pin(async move {
-        create_migration_table(connection).await?;
-        let applied = fetch(connection, SELECT_MIGRATIONS.into()).await?;
-
-        for migration in migrations {
-            if is_recorded(&applied, &migration.id) {
-                continue;
-            }
-
-            let mut transaction = Connection::begin(&mut *connection).await?;
-            run(&mut transaction, MIGRATION_LOCK.into()).await?;
-
-            // Another caller may have applied it while this one waited.
-            match apply_unrecorded(&mut transaction, migration).await {
-                Ok(()) => transaction.commit().await?,
-                Err(error) => {
-                    let _ = transaction.rollback().await;
-                    return Err(error);
-                }
-            }
-        }
-
-        Ok(())
-    })
-}
-
-/// Runs one migration and records it, unless it is already recorded.
-async fn apply_unrecorded(
+fn begin(
     connection: &mut PgConnection,
-    migration: &Migration,
-) -> Result<(), SqlxError> {
-    let applied = fetch(connection, SELECT_MIGRATIONS.into()).await?;
-    if is_recorded(&applied, &migration.id) {
-        return Ok(());
-    }
-    if !migration.up.trim().is_empty() {
-        run_script(connection, &migration.up).await?;
-    }
-    let record = Statement::new(
-        "INSERT INTO __unidatabase_migrations (id) VALUES ($1)",
-        crate::params![migration.id.as_str()],
-    );
-    run(connection, record).await?;
+    options: TransactionOptions,
+) -> BoxFuture<'_, Result<Transaction<'_, Postgres>, SqlxError>> {
+    let begin = if options.is_read_only() && !connection.is_in_transaction() {
+        Connection::begin_with(connection, "BEGIN READ ONLY")
+    } else {
+        // A savepoint inside a transaction.
+        Connection::begin(connection)
+    };
 
-    Ok(())
+    Box::pin(async move { Ok(begin.await?) })
+}
+
+impl MigrationConnection for PgConnection {
+    // The future is boxed, with the `Send` bound stated, because the compiler
+    // cannot prove it for SQLx's executor inside an `async fn`.
+    fn run_script<'a>(
+        &'a mut self,
+        script: &'a str,
+    ) -> impl Future<Output = Result<(), SqlxError>> + Send + 'a {
+        let execution: BoxFuture<'a, _> =
+            Box::pin(sqlx::Executor::execute(self, sqlx::raw_sql(script)));
+
+        async move {
+            execution.await?;
+
+            Ok(())
+        }
+    }
 }
 
 // -------------------- Parameter binding --------------------

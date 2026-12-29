@@ -143,7 +143,7 @@ where
 async fn insert_returning<D>(db: &mut D, table: &str)
 where
     D: ExecuteSql + ExecuteSearch + ExecuteInsert,
-    D::Target: SqlTarget,
+    D::Target: SqlTarget + SupportsReturning,
 {
     scores(db, table).await;
 
@@ -192,7 +192,7 @@ where
 async fn update_returning<D>(db: &mut D, table: &str)
 where
     D: ExecuteSql + ExecuteSearch + ExecuteUpdate,
-    D::Target: SqlTarget,
+    D::Target: SqlTarget + SupportsReturning,
 {
     scores(db, table).await;
 
@@ -238,7 +238,7 @@ where
 async fn delete_returning<D>(db: &mut D, table: &str)
 where
     D: ExecuteSql + ExecuteSearch + ExecuteDelete,
-    D::Target: SqlTarget,
+    D::Target: SqlTarget + SupportsReturning,
 {
     scores(db, table).await;
 
@@ -553,7 +553,7 @@ fn upsert(table: &str, source: &str) -> Merge {
 async fn merge<D>(db: &mut D, table: &str)
 where
     D: ExecuteSql + ExecuteSearch + ExecuteMerge,
-    D::Target: SqlTarget + SupportsMerge,
+    D::Target: SqlTarget + SupportsReturning + SupportsMerge,
 {
     let source = format!("{table}_source");
     scores(db, table).await;

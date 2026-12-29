@@ -71,12 +71,10 @@
 //!     D: Transactionable<Target = Sqlite>,
 //!     D::Transaction: ExecuteInsert + ExecuteSearch,
 //! {
-//!     db.transaction(|tx| {
-//!         Box::pin(async move {
-//!             let sql = "INSERT INTO users (name) VALUES (?)";
-//!             tx.execute_insert((sql, params![name])).await?;
-//!             tx.execute_search("SELECT id, name FROM users").await
-//!         })
+//!     db.transaction(async move |tx| {
+//!         let sql = "INSERT INTO users (name) VALUES (?)";
+//!         tx.execute_insert((sql, params![name])).await?;
+//!         tx.execute_search("SELECT id, name FROM users").await
 //!     })
 //!     .await
 //! }

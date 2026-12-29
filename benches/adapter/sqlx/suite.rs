@@ -251,16 +251,15 @@ macro_rules! sqlx_benches {
                 b.iter(|| {
                     runtime.block_on(async {
                         let sql = sql.clone();
-                        Transactionable::transaction(db, |tx| {
-                            Box::pin(async move {
+                        let outcome: Result<(), <$Connection as Context>::Error> =
+                            Transactionable::transaction(db, async move |tx| {
                                 for _ in 0..10 {
                                     tx.execute_insert((sql.as_str(), integers(5))).await?;
                                 }
                                 Ok(())
                             })
-                        })
-                        .await
-                        .unwrap()
+                            .await;
+                        outcome.unwrap()
                     })
                 })
             });

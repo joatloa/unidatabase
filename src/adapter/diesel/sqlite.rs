@@ -16,27 +16,26 @@
 //! class only: `Int`, `Float`, `Text`, `Bytes` or an untyped `NULL`. Booleans
 //! are `Int`, and temporal values are `Text`.
 
-use std::time::{Duration, Instant};
-
 use diesel::{
-    QueryableByName, deserialize,
+    QueryableByName,
+    connection::AnsiTransactionManager,
+    deserialize,
     query_builder::{BoxedSqlQuery, SqlQuery},
     row::{Field, NamedRow, Row},
     sql_types::{BigInt, Binary, Bool, Double, Nullable, Text},
     sqlite::{Sqlite, SqliteType, SqliteValue},
 };
 use diesel_async::{
-    RunQueryDsl, SimpleAsyncConnection, pooled_connection::deadpool::Pool,
-    sync_connection_wrapper::SyncConnectionWrapper,
+    AsyncConnection, RunQueryDsl, SimpleAsyncConnection, TransactionManager,
+    pooled_connection::deadpool::Pool, sync_connection_wrapper::SyncConnectionWrapper,
 };
 
-use super::{
-    DieselError,
-    lease::Lease,
-    macros::{CREATE_MIGRATION_TABLE, SELECT_MIGRATIONS, executors},
-    row::RawRow,
+use super::{DieselError, lease::Lease, macros::executors, row::RawRow};
+use crate::adapter::{
+    migrations::{self, MigrationConnection},
+    session::{Discard, Session},
 };
-use crate::interface::{DynamicRow, Migration, Statement, Value};
+use crate::interface::{DynamicRow, Statement, TransactionOptions, Value};
 
 /// An asynchronous SQLite connection.
 pub type SqliteConnection = SyncConnectionWrapper<diesel::SqliteConnection>;
@@ -51,12 +50,11 @@ pub type SqlitePool = Pool<SqliteConnection>;
 executors! {
     connection: SqliteConnection,
     target: crate::interface::Sqlite,
-    placeholder: "?",
 }
 
 // -------------------- Execution: called by `executors!` --------------------
 //
-// `executors!` calls these three functions by name to implement the traits.
+// `executors!` calls these functions by name to implement the traits.
 
 async fn fetch(
     connection: &mut SqliteConnection,
@@ -73,132 +71,37 @@ async fn run(connection: &mut SqliteConnection, statement: Statement) -> Result<
     Ok(rows_affected as u64)
 }
 
-/// Runs a script of any number of statements.
-async fn run_script(connection: &mut SqliteConnection, script: &str) -> Result<(), DieselError> {
-    connection.batch_execute(script).await?;
-
-    Ok(())
-}
-
-// -------------------- Migrations --------------------
-
-async fn create_migration_table(connection: &mut SqliteConnection) -> Result<(), DieselError> {
-    run(connection, CREATE_MIGRATION_TABLE.into()).await?;
-
-    Ok(())
-}
-
-async fn migrate(
+/// Takes the write lock at once, unless the transaction only reads. A plain
+/// `BEGIN` starts as a reader, and SQLite refuses to turn a reader into a writer
+/// once another connection has written, whatever the busy timeout.
+async fn begin(
     connection: &mut SqliteConnection,
-    migrations: &[Migration],
+    options: TransactionOptions,
 ) -> Result<(), DieselError> {
-    for migration in migrations {
-        let migration = migration.clone();
-        // Runs on a blocking thread, to completion, even if the caller is
-        // cancelled.
-        connection
-            .spawn_blocking(move |connection| apply_locked(connection, &migration))
-            .await?;
-    }
+    type Manager = <SqliteConnection as AsyncConnection>::TransactionManager;
 
-    Ok(())
-}
-
-/// Applies a migration while holding SQLite's write lock, taken at once so
-/// that other migrators wait for it, for up to a minute.
-///
-/// Waits at least 5 seconds for other connections' locks, so that a commit is
-/// not refused while another migrator is reading. The connection's own busy
-/// timeout is restored afterwards.
-fn apply_locked(
-    connection: &mut diesel::SqliteConnection,
-    migration: &Migration,
-) -> diesel::QueryResult<()> {
-    use diesel::{RunQueryDsl, connection::SimpleConnection};
-
-    let configured: BusyTimeout =
-        RunQueryDsl::get_result(diesel::sql_query("PRAGMA busy_timeout"), connection)?;
-    connection.batch_execute(&format!(
-        "PRAGMA busy_timeout = {}",
-        configured.timeout.max(5000)
-    ))?;
-
-    let outcome = apply_in_transaction(connection, migration);
-    connection.batch_execute(&format!("PRAGMA busy_timeout = {}", configured.timeout))?;
-
-    outcome
-}
-
-fn apply_in_transaction(
-    connection: &mut diesel::SqliteConnection,
-    migration: &Migration,
-) -> diesel::QueryResult<()> {
-    use diesel::{Connection, result::Error};
-
-    let deadline = Instant::now() + Duration::from_secs(60);
-
-    loop {
-        let mut started = false;
-        let outcome = connection.immediate_transaction(|connection| {
-            started = true;
-            apply_unrecorded(connection, migration)
-        });
-
+    if !options.is_read_only() {
+        let outcome = connection
+            .spawn_blocking(|connection| {
+                AnsiTransactionManager::begin_transaction_sql(connection, "BEGIN IMMEDIATE")
+            })
+            .await;
         match outcome {
-            // Already inside a transaction: only a savepoint is possible.
-            Err(Error::AlreadyInTransaction) => {
-                return connection
-                    .transaction(|connection| apply_unrecorded(connection, migration));
-            }
-            Err(Error::DatabaseError(_, information))
-                if !started
-                    && information.message().contains("locked")
-                    && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            outcome => return outcome,
+            // Only a savepoint is possible.
+            Err(diesel::result::Error::AlreadyInTransaction) => {}
+            outcome => return Ok(outcome?),
         }
     }
+
+    Ok(Manager::begin_transaction(connection).await?)
 }
 
-#[derive(QueryableByName)]
-struct BusyTimeout {
-    #[diesel(sql_type = diesel::sql_types::Integer)]
-    timeout: i32,
-}
+impl MigrationConnection for SqliteConnection {
+    async fn run_script<'a>(&'a mut self, script: &'a str) -> Result<(), DieselError> {
+        self.batch_execute(script).await?;
 
-#[derive(QueryableByName)]
-struct Recorded {
-    #[diesel(sql_type = BigInt)]
-    total: i64,
-}
-
-fn apply_unrecorded(
-    connection: &mut diesel::SqliteConnection,
-    migration: &Migration,
-) -> diesel::QueryResult<()> {
-    use diesel::{RunQueryDsl, connection::SimpleConnection};
-
-    connection.batch_execute(CREATE_MIGRATION_TABLE)?;
-    let recorded: Recorded = RunQueryDsl::get_result(
-        diesel::sql_query("SELECT COUNT(*) AS total FROM __unidatabase_migrations WHERE id = ?")
-            .bind::<Text, _>(migration.id.as_str()),
-        connection,
-    )?;
-    if recorded.total > 0 {
-        return Ok(());
+        Ok(())
     }
-    if !migration.up.trim().is_empty() {
-        connection.batch_execute(&migration.up)?;
-    }
-    RunQueryDsl::execute(
-        diesel::sql_query("INSERT INTO __unidatabase_migrations (id) VALUES (?)")
-            .bind::<Text, _>(migration.id.as_str()),
-        connection,
-    )?;
-
-    Ok(())
 }
 
 // -------------------- Parameter binding --------------------

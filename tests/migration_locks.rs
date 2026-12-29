@@ -28,7 +28,10 @@ where
     // ----- Reset Previous State
     // Left over from an earlier run.
     let first = &mut databases[0];
-    first.applied_migrations().await.unwrap();
+    first
+        .applied_migrations(&MigrationHistory::default())
+        .await
+        .unwrap();
     for table in &tables {
         first
             .execute_sql(format!("DROP TABLE IF EXISTS {table}"))
@@ -48,10 +51,11 @@ where
     // Fails if run twice: the table already exists.
     let migrations: Vec<Migration> = tables
         .iter()
-        .map(|table| Migration {
-            id: table.clone(),
-            up: format!("CREATE TABLE {table} (n INTEGER); {pause} INSERT INTO {table} VALUES (1)"),
-            down: None,
+        .map(|table| {
+            Migration::new(
+                table.clone(),
+                format!("CREATE TABLE {table} (n INTEGER); {pause} INSERT INTO {table} VALUES (1)"),
+            )
         })
         .collect();
 
@@ -88,19 +92,21 @@ where
 
     // ----- Verify Marked Migrations
     // A marked migration is recorded and never run.
-    db.mark_applied(&adopted).await.unwrap();
-    db.mark_applied(&adopted).await.unwrap();
-    let skipped = Migrator::new(vec![Migration {
-        id: adopted.clone(),
-        up: "this is not SQL".into(),
-        down: None,
-    }])
-    .unwrap();
+    db.mark_applied(&MigrationHistory::default(), &adopted)
+        .await
+        .unwrap();
+    db.mark_applied(&MigrationHistory::default(), &adopted)
+        .await
+        .unwrap();
+    let skipped = Migrator::new(vec![Migration::new(adopted.clone(), "this is not SQL")]).unwrap();
     skipped
         .run(db)
         .await
         .expect("marked migrations are skipped");
-    let applied = db.applied_migrations().await.unwrap();
+    let applied = db
+        .applied_migrations(&MigrationHistory::default())
+        .await
+        .unwrap();
     assert_eq!(applied.iter().filter(|id| **id == adopted).count(), 1);
 }
 

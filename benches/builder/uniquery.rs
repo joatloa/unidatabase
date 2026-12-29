@@ -2,6 +2,8 @@
 //!
 //! - `compile/*`: a built Uniquery query to SQL. `uniquery` is Uniquery on its
 //!   own, `unidatabase` also converts the result into a [`Statement`].
+//! - `timestamps`: the four timestamps of a session row. `typed` keeps them as
+//!   `chrono` types, `text` formats and parses them as [`Value`] does.
 //! - `decode_*`: a [`DynamicRow`] to an application type. `by_hand` takes the
 //!   row apart without [`FromRow`], as the baseline.
 //!
@@ -139,13 +141,13 @@ struct User {
     _score: f64,
 }
 
-/// Looks its columns up by name, as a hand-written [`FromRow`] does.
+/// Looks its columns up by name, as a derived [`FromRow`] does.
 impl FromRow for User {
-    fn from_row(row: DynamicRow) -> Result<Self, DecodeError> {
+    fn from_row(mut row: DynamicRow) -> Result<Self, DecodeError> {
         Ok(Self {
-            _id: row.try_get("id")?,
-            _name: row.try_get("name")?,
-            _score: row.try_get("score")?,
+            _id: row.try_take("id")?,
+            _name: row.try_take("name")?,
+            _score: row.try_take("score")?,
         })
     }
 }
@@ -224,10 +226,10 @@ fn decode_wide(c: &mut Criterion) {
                 || rows.clone(),
                 |rows| {
                     rows.into_iter()
-                        .map(|row| {
+                        .map(|mut row| {
                             names
                                 .iter()
-                                .map(|name| row.try_get::<Value>(black_box(name)).unwrap())
+                                .map(|name| row.try_take::<Value>(black_box(name)).unwrap())
                                 .collect::<Vec<_>>()
                         })
                         .collect::<Vec<_>>()
@@ -240,5 +242,58 @@ fn decode_wide(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, compile, decode_narrow, decode_wide);
+/// What storing timestamps as text costs, compared to a query's round trip.
+#[cfg(feature = "uniquery-types")]
+fn timestamps(c: &mut Criterion) {
+    use chrono::{DateTime, NaiveDateTime};
+
+    let mut group = c.benchmark_group("timestamps");
+    let names = ["expires_at", "last_used_at", "created_at", "updated_at"].map(String::from);
+    let times: [NaiveDateTime; 4] = std::array::from_fn(|n| {
+        DateTime::from_timestamp_micros(1_790_000_000_123_456 + n as i64 * 86_400_000_001)
+            .unwrap()
+            .naive_utc()
+    });
+    let insert = |times: [NaiveDateTime; 4]| {
+        Insert::into("sessions")
+            .columns(("expires_at", "last_used_at", "created_at", "updated_at"))
+            .values(times)
+            .build()
+    };
+    let statement: Statement = Insertable::<Postgres>::into_compiled(insert(times)).unwrap();
+    let rows = row(&names, statement.parameters);
+
+    group.bench_function("write/typed", |b| {
+        b.iter_batched(
+            || insert(times),
+            |node| PostgresDialect::compile_query(&OperationNode::from(node)).unwrap(),
+            BatchSize::SmallInput,
+        )
+    });
+    group.bench_function("write/text", |b| {
+        b.iter_batched(
+            || insert(times),
+            |node| Insertable::<Postgres>::into_compiled(node).unwrap(),
+            BatchSize::SmallInput,
+        )
+    });
+    group.bench_function("read/text", |b| {
+        b.iter_batched(
+            || rows.clone(),
+            |mut row| {
+                names
+                    .each_ref()
+                    .map(|name| row.try_take::<NaiveDateTime>(black_box(name)).unwrap())
+            },
+            BatchSize::SmallInput,
+        )
+    });
+
+    group.finish();
+}
+
+#[cfg(not(feature = "uniquery-types"))]
+fn timestamps(_: &mut Criterion) {}
+
+criterion_group!(benches, compile, timestamps, decode_narrow, decode_wide);
 criterion_main!(benches);

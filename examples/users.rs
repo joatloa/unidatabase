@@ -60,17 +60,15 @@ where
     /// Adds every user, or none of them.
     pub async fn add_all(&mut self, users: Vec<(String, i64)>) -> Result<(), D::Error> {
         self.db
-            .transaction(|tx| {
-                Box::pin(async move {
-                    for user in users {
-                        Insert::into("users")
-                            .columns(("name", "age"))
-                            .values(user)
-                            .execute(tx)
-                            .await?;
-                    }
-                    Ok(())
-                })
+            .transaction(async move |tx| {
+                for user in users {
+                    Insert::into("users")
+                        .columns(("name", "age"))
+                        .values(user)
+                        .execute(tx)
+                        .await?;
+                }
+                Ok(())
             })
             .await
     }
@@ -109,16 +107,17 @@ where
 
 /// Schema SQL is not portable, so the library ships it per database.
 pub fn sqlite_migrations() -> Vec<Migration> {
-    vec![Migration {
-        id: "0001_create_users".into(),
-        up: "CREATE TABLE users (
+    vec![
+        Migration::new(
+            "0001_create_users",
+            "CREATE TABLE users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL UNIQUE,
                 age INTEGER NOT NULL
-            )"
-        .into(),
-        down: Some("DROP TABLE users".into()),
-    }]
+            )",
+        )
+        .with_down("DROP TABLE users"),
+    ]
 }
 
 // -------------------- Application code --------------------

@@ -29,7 +29,7 @@
 //!
 //! # Implementing a backend
 //!
-//! An SQL backend implements [`Context`] and the three methods of [`Driver`],
+//! An SQL backend implements [`Context`] and the two methods of [`Driver`],
 //! and receives every capability its database supports. A backend that is not
 //! SQL-shaped defines its own [`Target`] and can implement individual
 //! capabilities directly instead.
@@ -61,6 +61,7 @@ pub mod error;
 pub mod migration;
 pub mod results;
 pub mod row;
+mod shared;
 pub mod statement;
 pub mod value;
 

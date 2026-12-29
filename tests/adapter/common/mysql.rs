@@ -535,36 +535,30 @@ where
     .unwrap();
 
     let inner_table = table.clone();
-    send(db.transaction(|tx| {
-        Box::pin(async move {
-            add(tx, &inner_table, "committed").await?;
+    send(db.transaction(async move |tx| {
+        add(tx, &inner_table, "committed").await?;
 
-            let nested_table = inner_table.clone();
-            let nested: Result<(), D::Error> = tx
-                .transaction(|tx| {
-                    Box::pin(async move {
-                        add(tx, &nested_table, "nested").await?;
-                        tx.execute_sql("NOT VALID SQL").await?;
-                        Ok(())
-                    })
-                })
-                .await;
-            assert!(nested.is_err());
+        let nested_table = inner_table.clone();
+        let nested: Result<(), D::Error> = tx
+            .transaction(async move |tx| {
+                add(tx, &nested_table, "nested").await?;
+                tx.execute_sql("NOT VALID SQL").await?;
+                Ok(())
+            })
+            .await;
+        assert!(nested.is_err());
 
-            add(tx, &inner_table, "also committed").await
-        })
+        add(tx, &inner_table, "also committed").await
     }))
     .await
     .unwrap();
 
     let inner_table = table.clone();
     let failed: Result<(), D::Error> = db
-        .transaction(|tx| {
-            Box::pin(async move {
-                add(tx, &inner_table, "rolled back").await?;
-                tx.execute_sql("NOT VALID SQL").await?;
-                Ok(())
-            })
+        .transaction(async move |tx| {
+            add(tx, &inner_table, "rolled back").await?;
+            tx.execute_sql("NOT VALID SQL").await?;
+            Ok(())
         })
         .await;
     assert!(failed.is_err());
@@ -593,21 +587,22 @@ where
     let table = format!("{name}_scripted");
     let partial = format!("{name}_partial");
 
-    let good = Migration {
-        id: format!("{name}_good"),
-        up: format!(
+    let good = Migration::new(
+        format!("{name}_good"),
+        format!(
             "CREATE TABLE {table} (label VARCHAR(8) DEFAULT ';');
              INSERT INTO {table} (label) VALUES ('a;b');"
         ),
-        down: Some(format!("DROP TABLE IF EXISTS {table}")),
-    };
-    let bad = Migration {
-        id: format!("{name}_bad"),
-        up: format!("CREATE TABLE {partial} (x INT); NOT VALID SQL"),
-        down: None,
-    };
+    )
+    .with_down(format!("DROP TABLE IF EXISTS {table}"));
+    let bad = Migration::new(
+        format!("{name}_bad"),
+        format!("CREATE TABLE {partial} (x INT); NOT VALID SQL"),
+    );
 
-    db.rollback_migration(&good).await.unwrap();
+    db.rollback_migration(&MigrationHistory::default(), &good)
+        .await
+        .unwrap();
     db.execute_sql(format!("DROP TABLE IF EXISTS {partial}"))
         .await
         .unwrap();
@@ -615,7 +610,10 @@ where
 
     assert!(send(migrator.run(db)).await.is_err());
 
-    let applied = db.applied_migrations().await.unwrap();
+    let applied = db
+        .applied_migrations(&MigrationHistory::default())
+        .await
+        .unwrap();
     assert!(applied.contains(&good.id));
     assert!(!applied.contains(&bad.id));
 

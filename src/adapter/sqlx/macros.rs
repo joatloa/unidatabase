@@ -1,40 +1,25 @@
 //! The trait implementations, which are the same for every SQLx database.
 
-// -------------------- Migration tracking --------------------
-
-pub(crate) const CREATE_MIGRATION_TABLE: &str =
-    "CREATE TABLE IF NOT EXISTS __unidatabase_migrations (id VARCHAR(255) PRIMARY KEY)";
-
-pub(crate) const SELECT_MIGRATIONS: &str = "SELECT id FROM __unidatabase_migrations ORDER BY id";
-
-/// Whether `rows`, the result of [`SELECT_MIGRATIONS`], contains `id`.
-pub(crate) fn is_recorded(rows: &[crate::interface::DynamicRow], id: &str) -> bool {
-    rows.iter().any(|row| {
-        matches!(row.values().first(), Some(crate::interface::Value::Text(found)) if found == id)
-    })
-}
-
 // -------------------- Trait implementations --------------------
 
 /// Implements the interface for the executors of one database.
 ///
-/// The invoking module must define `fetch`, `run`, `run_script`,
-/// `create_migration_table` and `migrate`, each taking the database's connection.
+/// The invoking module must define `fetch`, `run` and `begin`, each taking the
+/// database's connection, and implement `MigrationConnection` for it.
 macro_rules! executors {
     (
         database: $Database:ty,
         connection: $Connection:ty,
         target: $Target:ty,
-        placeholder: $placeholder:literal,
     ) => {
         // ----- Capabilities, for each of the four executors
 
-        executors!(@one $Database, $Connection, $Target, $placeholder, ::sqlx::Pool<$Database>);
-        executors!(@one $Database, $Connection, $Target, $placeholder,
+        executors!(@one $Database, $Connection, $Target, ::sqlx::Pool<$Database>);
+        executors!(@one $Database, $Connection, $Target,
             ::sqlx::pool::PoolConnection<$Database>);
-        executors!(@one $Database, $Connection, $Target, $placeholder,
+        executors!(@one $Database, $Connection, $Target,
             ::sqlx::Transaction<'_, $Database>);
-        executors!(@one $Database, $Connection, $Target, $placeholder, $Connection);
+        executors!(@one $Database, $Connection, $Target, $Connection);
 
         // ----- Pooling
 
@@ -47,7 +32,7 @@ macro_rules! executors {
         }
     };
 
-    (@one $Database:ty, $Connection:ty, $Target:ty, $placeholder:literal, $Executor:ty) => {
+    (@one $Database:ty, $Connection:ty, $Target:ty, $Executor:ty) => {
         // ----- Context
 
         impl $crate::interface::Context for $Executor {
@@ -84,31 +69,36 @@ macro_rules! executors {
         impl $crate::interface::Transactionable for $Executor {
             type Transaction = $Connection;
 
-            async fn transaction<T, F>(&mut self, callback: F) -> Result<T, Self::Error>
+            async fn transaction_with<T, E, F>(
+                &mut self,
+                options: $crate::interface::TransactionOptions,
+                callback: F,
+            ) -> Result<T, E>
             where
                 T: Send,
-                F: Send
-                    + for<'a> FnOnce(
-                        &'a mut Self::Transaction,
-                    )
-                        -> $crate::interface::TransactionFuture<'a, T, Self::Error>,
+                E: From<Self::Error> + Send,
+                F: for<'a> AsyncFnOnce(&'a mut Self::Transaction) -> Result<T, E>
+ + $crate::interface::TransactionCallback<Self::Transaction, T, E>,
             {
                 // Only the guards that are not references need `mut` here.
                 #[allow(unused_mut)]
-                let mut connection = Lease::<$Database>::lease(self).await?;
+                let mut connection = Lease::<$Database>::lease(self)
+                    .await
+                    .map_err(Self::Error::from)?;
+                let mut transaction = begin(&mut connection, options).await?;
 
-                let mut transaction = ::sqlx::Connection::begin(&mut *connection).await?;
-
-                match callback(&mut transaction).await {
+                match $crate::interface::TransactionCallback::call(callback, &mut *transaction).await {
                     Ok(value) => {
-                        transaction.commit().await?;
+                        transaction.commit().await.map_err(Self::Error::from)?;
                         Ok(value)
                     }
-                    Err(error) => {
-                        // The callback's error says why; a failed rollback would hide it.
-                        let _ = transaction.rollback().await;
-                        Err(error)
-                    }
+                    Err(error) => match transaction.rollback().await {
+                        Ok(()) => Err(error),
+                        // The database already rolled back, which the callback's
+                        // error explains.
+                        Err(failure) if $crate::adapter::is_rolled_back(&failure) => Err(error),
+                        Err(failure) => Err(Self::Error::Rollback(failure).into()),
+                    },
                 }
             }
         }
@@ -116,83 +106,41 @@ macro_rules! executors {
         // ----- Migrations
 
         impl $crate::interface::ExecuteMigration for $Executor {
-            async fn applied_migrations(&mut self) -> Result<Vec<String>, Self::Error> {
-                let mut connection = Lease::<$Database>::lease(self).await?;
-                create_migration_table(&mut connection).await?;
+            async fn applied_migrations(
+                &mut self,
+                history: &$crate::interface::MigrationHistory,
+            ) -> Result<Vec<String>, Self::Error> {
+                let mut connection = Session::new(Lease::<$Database>::lease(self).await?);
+                let outcome = migrations::applied::<$Connection>(&mut connection, history).await;
+                connection.finish();
 
-                let rows = fetch(&mut connection, SELECT_MIGRATIONS.into()).await?;
-
-                rows.into_iter()
-                    .map(|row| {
-                        let (id,) = <(String,) as $crate::interface::FromRow>::from_row(row)?;
-                        Ok(id)
-                    })
-                    .collect()
+                outcome
             }
 
             async fn apply_pending(
                 &mut self,
-                migrations: &[$crate::interface::Migration],
+                history: &$crate::interface::MigrationHistory,
+                pending: &[$crate::interface::Migration],
             ) -> Result<(), Self::Error> {
-                let mut connection = Lease::<$Database>::lease(self).await?;
+                let mut connection = Session::new(Lease::<$Database>::lease(self).await?);
+                let outcome =
+                    migrations::apply::<$Connection>(&mut connection, history, pending).await;
+                connection.finish();
 
-                migrate(&mut connection, migrations).await
-            }
-
-            async fn apply_migration(
-                &mut self,
-                migration: &$crate::interface::Migration,
-            ) -> Result<(), Self::Error> {
-                let mut connection = Lease::<$Database>::lease(self).await?;
-                run(&mut connection, CREATE_MIGRATION_TABLE.into()).await?;
-
-                let mut transaction = ::sqlx::Connection::begin(&mut *connection).await?;
-
-                run_script(&mut transaction, &migration.up).await?;
-
-                let record = $crate::interface::Statement::new(
-                    concat!(
-                        "INSERT INTO __unidatabase_migrations (id) VALUES (",
-                        $placeholder,
-                        ")"
-                    ),
-                    $crate::params![migration.id.as_str()],
-                );
-
-                run(&mut transaction, record).await?;
-
-                transaction.commit().await?;
-
-                Ok(())
+                outcome
             }
 
             async fn rollback_migration(
                 &mut self,
+                history: &$crate::interface::MigrationHistory,
                 migration: &$crate::interface::Migration,
             ) -> Result<(), Self::Error> {
-                let Some(down) = migration.down.as_deref() else {
-                    return Ok(());
-                };
-                let mut connection = Lease::<$Database>::lease(self).await?;
-                run(&mut connection, CREATE_MIGRATION_TABLE.into()).await?;
+                let mut connection = Session::new(Lease::<$Database>::lease(self).await?);
+                let outcome =
+                    migrations::rollback::<$Connection>(&mut connection, history, migration).await;
+                connection.finish();
 
-                let mut transaction = ::sqlx::Connection::begin(&mut *connection).await?;
-
-                run_script(&mut transaction, down).await?;
-
-                let record = $crate::interface::Statement::new(
-                    concat!(
-                        "DELETE FROM __unidatabase_migrations WHERE id = ",
-                        $placeholder
-                    ),
-                    $crate::params![migration.id.as_str()],
-                );
-
-                run(&mut transaction, record).await?;
-
-                transaction.commit().await?;
-
-                Ok(())
+                outcome
             }
         }
     };

@@ -1,15 +1,25 @@
 //! The error type of the SQLx executors.
 
-use crate::interface::{CompileError, ConstraintKind, DatabaseError, DecodeError, ErrorKind};
+use crate::interface::{
+    CompileError, ConstraintKind, DatabaseError, DecodeError, ErrorKind, MigrationError,
+};
 
 // -------------------- Error --------------------
 
 /// Errors returned by the SQLx executors.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum SqlxError {
     /// An error reported by SQLx.
     #[error("SQLx error: {0}")]
     Sqlx(#[from] sqlx::Error),
+    /// A transaction failed and could not be rolled back. The database discards
+    /// it once the connection closes.
+    #[error("rollback failed: {0}")]
+    Rollback(#[source] sqlx::Error),
+    /// Migrations could not be applied.
+    #[error(transparent)]
+    Migration(#[from] MigrationError),
     /// An input could not be compiled.
     #[error(transparent)]
     Compile(#[from] CompileError),
@@ -44,6 +54,8 @@ impl DatabaseError for SqlxError {
                 | sqlx::Error::TypeNotFound { .. } => ErrorKind::Decode,
                 _ => ErrorKind::Execute,
             },
+            Self::Rollback(_) => ErrorKind::Connection,
+            Self::Migration(_) => ErrorKind::Migration,
             Self::Compile(_) => ErrorKind::Compile,
             Self::Decode(_) => ErrorKind::Decode,
             Self::Bind(_) => ErrorKind::Bind,
