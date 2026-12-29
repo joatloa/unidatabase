@@ -240,51 +240,51 @@ MySQL commits schema changes implicitly, so neither a transaction nor a failed m
 
 ## Performance
 
-These results come from the benchmarks run on GitHub Actions. Each cell shows the median as `native → Unidatabase`, with the difference relative to native. A negative difference means Unidatabase measured faster. Shared CI runners are noisy, so read small differences as indicative only.
+These results come from benchmarks run on GitHub Actions. Each cell shows the median as `native → Unidatabase`, with the difference relative to native. A negative difference means Unidatabase measured faster. Shared CI runners are noisy, so small differences should be treated as indicative only.
 
-The clearest costs are in some large fetches, such as 10,000 narrow rows on PostgreSQL. Some large wide-row fetches, with SQLx on SQLite and Diesel on MySQL, favour Unidatabase by a wide margin; the benchmarks alone don't show why.
+The clearest overhead appears in large narrow-row fetches, particularly with Diesel on PostgreSQL. Large wide-row fetches show a different pattern: Unidatabase is substantially faster in some cases, notably Diesel on MySQL and SQLx on SQLite. The benchmarks alone don't establish why these differences occur.
 
 ### SQLx
 
 | Operation | SQLite | PostgreSQL | MySQL |
 |---|---:|---:|---:|
-| Fetch 1 narrow row | 26.2 µs → 28 µs (+7%) | 100 µs → 105 µs (+5%) | 145 µs → 146 µs (+0%) |
-| Fetch 100 narrow rows | 177 µs → 185 µs (+5%) | 166 µs → 188 µs (+13%) | 219 µs → 232 µs (+6%) |
-| Fetch 10,000 narrow rows | 15 ms → 14.2 ms (-5%) | 5.32 ms → 7.14 ms (+34%) | 6.32 ms → 7.63 ms (+21%) |
-| Fetch 1 wide row | 32 µs → 35.6 µs (+11%) | 108 µs → 111 µs (+3%) | 126 µs → 128 µs (+2%) |
-| Fetch 100 wide rows | 918 µs → 752 µs (-18%) | 420 µs → 465 µs (+11%) | 377 µs → 415 µs (+10%) |
-| Fetch 10,000 wide rows | 126 ms → 85.7 ms (-32%) | 29.6 ms → 33.8 ms (+14%) | 21.2 ms → 24.5 ms (+15%) |
-| Lookup, 1 parameter | 28 µs → 28.1 µs (+0%) | 104 µs → 106 µs (+2%) | 116 µs → 116 µs (-0%) |
-| Lookup, 50 parameters | 34.2 µs → 34.5 µs (+1%) | 114 µs → 114 µs (-0%) | 135 µs → 139 µs (+3%) |
-| Insert, 5 parameters | 29.8 µs → 28 µs (-6%) | 108 µs → 108 µs (+0%) | 117 µs → 117 µs (-0%) |
-| Insert, 50 parameters | 31 µs → 31.3 µs (+1%) | 114 µs → 116 µs (+2%) | 130 µs → 130 µs (+0%) |
-| Transaction, 10 inserts | 324 µs → 325 µs (+1%) | 1.23 ms → 1.25 ms (+2%) | 1.37 ms → 1.43 ms (+4%) |
-| Pool acquire and query | 119 µs → 115 µs (-3%) | 309 µs → 311 µs (+1%) | 337 µs → 339 µs (+1%) |
+| Fetch 1 narrow row | 21.8 µs → 24.0 µs (+10%) | 144 µs → 145 µs (+1%) | 215 µs → 216 µs (+0%) |
+| Fetch 100 narrow rows | 121 µs → 142 µs (+17%) | 225 µs → 244 µs (+9%) | 292 µs → 316 µs (+8%) |
+| Fetch 10,000 narrow rows | 9.97 ms → 10.6 ms (+7%) | 6.14 ms → 7.52 ms (+22%) | 5.94 ms → 7.34 ms (+23%) |
+| Fetch 1 wide row | 25.8 µs → 28.0 µs (+9%) | 150 µs → 157 µs (+5%) | 183 µs → 194 µs (+6%) |
+| Fetch 100 wide rows | 630 µs → 618 µs (-2%) | 504 µs → 543 µs (+8%) | 475 µs → 513 µs (+8%) |
+| Fetch 10,000 wide rows | 104 ms → 71.7 ms (-31%) | 35.0 ms → 39.5 ms (+13%) | 23.2 ms → 28.3 ms (+22%) |
+| Lookup, 1 parameter | 21.8 µs → 22.8 µs (+5%) | 147 µs → 148 µs (+1%) | 176 µs → 179 µs (+2%) |
+| Lookup, 50 parameters | 29.7 µs → 30.4 µs (+2%) | 165 µs → 167 µs (+1%) | 208 µs → 211 µs (+2%) |
+| Insert, 5 parameters | 24.6 µs → 24.5 µs (-1%) | 157 µs → 157 µs (0%) | 168 µs → 171 µs (+2%) |
+| Insert, 50 parameters | 27.0 µs → 28.0 µs (+4%) | 162 µs → 161 µs (0%) | 183 µs → 183 µs (0%) |
+| Transaction, 10 inserts | 265 µs → 314 µs (+18%) | 1.72 ms → 1.74 ms (+1%) | 1.94 ms → 1.97 ms (+2%) |
+| Pool acquire and query | 94.8 µs → 94.9 µs (0%) | 402 µs → 408 µs (+1%) | 454 µs → 466 µs (+3%) |
 
 ### Diesel Async
 
 | Operation | SQLite | PostgreSQL | MySQL |
 |---|---:|---:|---:|
-| Fetch 1 narrow row | 20.2 µs → 20.8 µs (+3%) | 262 µs → 269 µs (+3%) | 239 µs → 239 µs (-0%) |
-| Fetch 100 narrow rows | 70.5 µs → 83.4 µs (+18%) | 308 µs → 341 µs (+10%) | 315 µs → 336 µs (+6%) |
-| Fetch 10,000 narrow rows | 5.51 ms → 6.66 ms (+21%) | 3.31 ms → 4.73 ms (+43%) | 6.28 ms → 6.78 ms (+8%) |
-| Fetch 1 wide row | 30.1 µs → 31.7 µs (+5%) | 278 µs → 283 µs (+2%) | 229 µs → 234 µs (+2%) |
-| Fetch 100 wide rows | 389 µs → 393 µs (+1%) | 514 µs → 502 µs (-2%) | 682 µs → 522 µs (-24%) |
-| Fetch 10,000 wide rows | 52.4 ms → 51.7 ms (-1%) | 19.7 ms → 18.8 ms (-5%) | 37.2 ms → 24.3 ms (-35%) |
-| Lookup, 1 parameter | 19.6 µs → 20.4 µs (+4%) | 270 µs → 267 µs (-1%) | 203 µs → 208 µs (+3%) |
-| Lookup, 50 parameters | 33.8 µs → 36.1 µs (+7%) | 319 µs → 324 µs (+1%) | 266 µs → 269 µs (+1%) |
-| Insert, 5 parameters | 22.2 µs → 22.7 µs (+2%) | 273 µs → 272 µs (-0%) | 206 µs → 216 µs (+5%) |
-| Insert, 50 parameters | 32.9 µs → 33.4 µs (+1%) | 317 µs → 320 µs (+1%) | 259 µs → 272 µs (+5%) |
-| Transaction, 10 inserts | 237 µs → 242 µs (+2%) | 2.8 ms → 2.77 ms (-1%) | 2.19 ms → 2.14 ms (-2%) |
-| Pool acquire and query | 35.5 µs → 37.4 µs (+5%) | 339 µs → 342 µs (+1%) | 261 µs → 270 µs (+3%) |
+| Fetch 1 narrow row | 31.6 µs → 33.3 µs (+6%) | 280 µs → 283 µs (+1%) | 226 µs → 230 µs (+1%) |
+| Fetch 100 narrow rows | 97.3 µs → 117 µs (+20%) | 317 µs → 347 µs (+10%) | 302 µs → 303 µs (0%) |
+| Fetch 10,000 narrow rows | 6.29 ms → 7.85 ms (+25%) | 3.32 ms → 5.14 ms (+55%) | 6.03 ms → 6.84 ms (+13%) |
+| Fetch 1 wide row | 42.7 µs → 43.1 µs (+1%) | 300 µs → 303 µs (+1%) | 220 µs → 220 µs (0%) |
+| Fetch 100 wide rows | 501 µs → 507 µs (+1%) | 470 µs → 462 µs (-2%) | 643 µs → 498 µs (-23%) |
+| Fetch 10,000 wide rows | 52.6 ms → 53.7 ms (+2%) | 18.1 ms → 18.4 ms (+2%) | 36.8 ms → 23.0 ms (-37%) |
+| Lookup, 1 parameter | 31.6 µs → 32.5 µs (+3%) | 266 µs → 279 µs (+5%) | 199 µs → 204 µs (+2%) |
+| Lookup, 50 parameters | 44.5 µs → 46.8 µs (+5%) | 328 µs → 338 µs (+3%) | 252 µs → 256 µs (+2%) |
+| Insert, 5 parameters | 33.7 µs → 34.1 µs (+1%) | 300 µs → 307 µs (+2%) | 205 µs → 208 µs (+1%) |
+| Insert, 50 parameters | 43.2 µs → 45.5 µs (+5%) | 344 µs → 354 µs (+3%) | 258 µs → 257 µs (0%) |
+| Transaction, 10 inserts | 347 µs → 386 µs (+11%) | 3.23 ms → 3.16 ms (-2%) | 2.24 ms → 2.25 ms (0%) |
+| Pool acquire and query | 61.3 µs → 62.9 µs (+3%) | 384 µs → 377 µs (-2%) | 285 µs → 289 µs (+2%) |
 
 ### Query compilation
 
 | Query | Uniquery alone | Through Unidatabase |
 |---|---:|---:|
-| Primary key select | 751 ns | 817 ns |
-| Select with joins | 3.69 µs | 3.91 µs |
-| Insert of 100 rows | 49.2 µs | 43.6 µs |
+| Primary key select | 560 ns | 705 ns |
+| Select with joins | 2.81 µs | 3.04 µs |
+| Insert of 100 rows | 21.4 µs | 27.3 µs |
 
 ### Row decoding
 
@@ -292,8 +292,8 @@ Time to decode 10,000 rows, with no database involved:
 
 | Rows | By hand | Into a tuple | By column name |
 |---|---:|---:|---:|
-| Narrow | 178 µs | 287 µs | 577 µs |
-| Wide | 97.0 µs | - | 11.0 ms |
+| Narrow | 186 µs | 300 µs | 514 µs |
+| Wide | 71.9 µs | - | 8.22 ms |
 
 Looking columns up by name is much slower than the by-hand baseline on wide rows. In hot paths, consider reading values by position.
 
