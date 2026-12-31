@@ -18,6 +18,8 @@
 //! SQLx does not report other declared types, so UUID, JSON and decimal text
 //! comes back as [`Value::Text`].
 
+use async_stream::try_stream;
+use futures_core::Stream;
 use std::sync::Arc;
 use std::{future::Future, pin::Pin};
 
@@ -70,6 +72,21 @@ async fn fetch(
     rows.into_iter()
         .map(|row| decode_row(row, &mut columns))
         .collect()
+}
+
+/// Like [`fetch`], but reads the rows as they arrive.
+fn rows(
+    connection: &mut SqliteConnection,
+    statement: Statement,
+) -> impl Stream<Item = Result<DynamicRow, SqlxError>> + Send {
+    try_stream! {
+        let query = bind(&statement.sql, statement.parameters)?;
+
+        let mut columns = None;
+        for await row in query.fetch(connection) {
+            yield decode_row(row?, &mut columns)?;
+        }
+    }
 }
 
 async fn run(connection: &mut SqliteConnection, statement: Statement) -> Result<u64, SqlxError> {

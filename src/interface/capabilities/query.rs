@@ -2,6 +2,9 @@
 
 use std::future::Future;
 
+use async_stream::try_stream;
+use futures_core::Stream;
+
 use crate::{
     DecodeError,
     interface::{
@@ -74,6 +77,41 @@ pub trait ExecuteSearch: Context {
         let statement = statement.into();
         async move { Ok(at_most_one(self.execute_search(statement).await?)?) }
     }
+
+    /// Runs the statement and converts its rows one by one, for results that are
+    /// too large to hold in memory.
+    ///
+    /// The executor stays busy until the stream ends or is dropped, and a pool
+    /// lends it one connection for that time. Diesel's SQLite adapter still loads
+    /// every row first.
+    ///
+    /// ```
+    /// use std::pin::pin;
+    ///
+    /// use futures_util::TryStreamExt;
+    /// use unidatabase::{ExecuteSearch, SqlTarget};
+    ///
+    /// async fn print_names<D>(db: &mut D) -> Result<(), D::Error>
+    /// where
+    ///     D: ExecuteSearch,
+    ///     D::Target: SqlTarget,
+    /// {
+    ///     let mut names = pin!(db.execute_search_stream::<(String,)>("SELECT name FROM users"));
+    ///     while let Some((name,)) = names.try_next().await? {
+    ///         println!("{name}");
+    ///     }
+    ///     Ok(())
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The stream ends after its first error: the statement failed, or a row is
+    /// not an `R`.
+    fn execute_search_stream<R: FromRow + Send>(
+        &mut self,
+        statement: impl Into<Compiled<Self>> + Send,
+    ) -> impl Stream<Item = Result<R, Self::Error>> + Send;
 }
 
 impl<D: Driver> ExecuteSearch for D {
@@ -83,6 +121,18 @@ impl<D: Driver> ExecuteSearch for D {
     ) -> impl Future<Output = Result<Vec<R>, Self::Error>> + Send {
         let statement = statement.into();
         async move { decode(self.fetch(statement).await?) }
+    }
+
+    fn execute_search_stream<R: FromRow + Send>(
+        &mut self,
+        statement: impl Into<Compiled<Self>> + Send,
+    ) -> impl Stream<Item = Result<R, Self::Error>> + Send {
+        let statement = statement.into();
+        try_stream! {
+            for await row in self.fetch_stream(statement) {
+                yield R::from_row(row?)?;
+            }
+        }
     }
 }
 
@@ -168,6 +218,25 @@ pub trait Searchable<T: Target>: Sized {
     ) -> impl Future<Output = Result<Option<R>, E::Error>> + Send {
         let compiled = self.into_compiled();
         async move { executor.execute_search_optional(compiled?).await }
+    }
+
+    /// Like [`execute`](Self::execute), but returns the rows one by one. See
+    /// [`ExecuteSearch::execute_search_stream`].
+    ///
+    /// # Errors
+    ///
+    /// The stream ends after its first error, which can be any of
+    /// [`execute`](Self::execute).
+    fn execute_stream<R: FromRow + Send, E: ExecuteSearch<Target = T>>(
+        self,
+        executor: &mut E,
+    ) -> impl Stream<Item = Result<R, E::Error>> + Send {
+        let compiled = self.into_compiled();
+        try_stream! {
+            for await row in executor.execute_search_stream::<R>(compiled?) {
+                yield row?;
+            }
+        }
     }
 }
 

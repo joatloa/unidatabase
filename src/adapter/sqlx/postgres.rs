@@ -27,6 +27,8 @@
 //!
 //! An insert never reports a row id. Use `RETURNING`.
 
+use async_stream::try_stream;
+use futures_core::Stream;
 use std::sync::Arc;
 use std::{future::Future, pin::Pin, str::FromStr};
 
@@ -85,6 +87,22 @@ async fn fetch(
     rows.into_iter()
         .map(|row| decode_row(row, &mut columns))
         .collect()
+}
+
+/// Like [`fetch`], but reads the rows as they arrive.
+fn rows(
+    connection: &mut PgConnection,
+    statement: Statement,
+) -> impl Stream<Item = Result<DynamicRow, SqlxError>> + Send {
+    try_stream! {
+        let sql = cache_key(&statement);
+        let query = bind(&sql, statement.parameters)?;
+
+        let mut columns = None;
+        for await row in query.fetch(connection) {
+            yield decode_row(row?, &mut columns)?;
+        }
+    }
 }
 
 async fn run(connection: &mut PgConnection, statement: Statement) -> Result<u64, SqlxError> {

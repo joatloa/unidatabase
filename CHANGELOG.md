@@ -13,7 +13,7 @@ The interface was redesigned, so code for 0.1 has to be rewritten. The [README](
 - Transactions accept async closures and any error type, and roll back on every `Err`. A failed rollback is reported.
 - SQLite transactions take the write lock when they start. Two that read and then write no longer fail with `database is locked`. Use `TransactionOptions::read_only` to avoid the lock.
 - Migrations are created with `Migration::new`, and `Migrator::new` returns a `MigrationError`.
-- `RETURNING` is checked at compile time: MySQL has no `execute_returning`.
+- `RETURNING` is checked at compile time: MySQL has no `execute_returning`. Uniquery rejects other clauses that the database does not have, before the query is sent.
 - Public enums and `Migration` are `#[non_exhaustive]`.
 - **Rust 1.100 and Uniquery 0.3 or newer are required.**
 
@@ -28,4 +28,4 @@ The interface was redesigned, so code for 0.1 has to be rewritten. The [README](
 - `execute_one` and `execute_optional`, for queries with exactly or at most one row.
 - `&Pool` runs queries, so that shared pools need no clone.
 - Migrations take a lock, so that several instances can start at once. Applied migrations are compared with their checksum, and `MigrationHistory` gives each library its own table.
-- The `strict` feature, which rejects clauses that the database does not have. Meant for tests.
+- `execute_search_stream` and `execute_stream`, which return the rows one by one, for large results.

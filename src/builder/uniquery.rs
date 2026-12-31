@@ -80,14 +80,9 @@ fn compile<T: SqlTarget>(node: impl Into<OperationNode>) -> Result<Statement, Co
             ));
         }
     };
-    let node = node.into();
-    let query = if cfg!(feature = "strict") {
-        dialect.compile_strict(&node)
-    } else {
-        // Owned, so that the bound values are moved and not cloned.
-        dialect.compile_owned(node)
-    };
-    query
+    // Owned, so that the bound values are moved and not cloned.
+    dialect
+        .compile_owned(node)
         .map_err(|error| CompileError::new(error.to_string()))?
         .try_into()
 }
@@ -127,3 +122,28 @@ inputs!(SchemaDroppable: build::DropSchema, node::DropSchemaNode);
 inputs!(TypeCreatable: build::CreateType, node::CreateTypeNode);
 inputs!(TypeDroppable: build::DropType, node::DropTypeNode);
 inputs!(TypeAlterable: build::AlterTypeStatement, node::AlterTypeNode);
+
+// -------------------- Tests --------------------
+
+#[cfg(test)]
+mod tests {
+    use uniquery::Insert;
+
+    use crate::interface::{Insertable, MySql, Postgres};
+
+    #[test]
+    fn clauses_that_the_database_does_not_have_are_rejected() {
+        let insert = || {
+            Insert::into("users")
+                .columns("name")
+                .values("Ada")
+                .returning("id")
+        };
+
+        assert!(Insertable::<Postgres>::into_compiled(insert()).is_ok());
+
+        let error = Insertable::<MySql>::into_compiled(insert()).unwrap_err();
+        let message = "RETURNING is not supported by MySQL";
+        assert!(error.to_string().contains(message), "{error}");
+    }
+}

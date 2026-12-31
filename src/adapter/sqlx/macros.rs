@@ -4,7 +4,7 @@
 
 /// Implements the interface for the executors of one database.
 ///
-/// The invoking module must define `fetch`, `run` and `begin`, each taking the
+/// The invoking module must define `fetch`, `rows`, `run` and `begin`, each taking the
 /// database's connection, and implement `MigrationConnection` for it.
 macro_rules! executors {
     (
@@ -52,6 +52,21 @@ macro_rules! executors {
                 let mut connection = Lease::<$Database>::lease(self).await?;
 
                 fetch(&mut connection, statement).await
+            }
+
+            fn fetch_stream(
+                &mut self,
+                statement: $crate::interface::Statement,
+            ) -> impl ::futures_core::Stream<
+                Item = Result<$crate::interface::DynamicRow, Self::Error>,
+            > + Send {
+                ::async_stream::try_stream! {
+                    let mut connection = Lease::<$Database>::lease(self).await?;
+
+                    for await row in rows(&mut connection, statement) {
+                        yield row?;
+                    }
+                }
             }
 
             async fn run(

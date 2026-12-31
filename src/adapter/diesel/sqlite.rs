@@ -16,6 +16,7 @@
 //! class only: `Int`, `Float`, `Text`, `Bytes` or an untyped `NULL`. Booleans
 //! are `Int`, and temporal values are `Text`.
 
+use async_stream::try_stream;
 use diesel::{
     QueryableByName,
     connection::AnsiTransactionManager,
@@ -29,6 +30,7 @@ use diesel_async::{
     AsyncConnection, RunQueryDsl, SimpleAsyncConnection, TransactionManager,
     pooled_connection::deadpool::Pool, sync_connection_wrapper::SyncConnectionWrapper,
 };
+use futures_core::Stream;
 
 use super::{DieselError, lease::Lease, macros::executors, row::RawRow};
 use crate::adapter::{
@@ -63,6 +65,19 @@ async fn fetch(
     let rows: Vec<RawRow> = bind(statement)?.load(connection).await?;
 
     rows.into_iter().map(RawRow::finish).collect()
+}
+
+/// Like [`fetch`]. Diesel runs the whole query on a blocking thread, so all rows
+/// are still loaded first, but only decoded one by one.
+fn rows(
+    connection: &mut SqliteConnection,
+    statement: Statement,
+) -> impl Stream<Item = Result<DynamicRow, DieselError>> + Send {
+    try_stream! {
+        for await row in bind(statement)?.load_stream::<RawRow>(connection).await? {
+            yield row?.finish()?;
+        }
+    }
 }
 
 async fn run(connection: &mut SqliteConnection, statement: Statement) -> Result<u64, DieselError> {

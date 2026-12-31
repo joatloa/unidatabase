@@ -2,6 +2,9 @@
 
 use std::future::Future;
 
+use async_stream::try_stream;
+use futures_core::Stream;
+
 use crate::interface::{Adapter, CompileError, DatabaseError, DecodeError, DynamicRow, Target};
 
 // -------------------- Types --------------------
@@ -26,11 +29,12 @@ pub trait Context: Send {
     const ADAPTER: Adapter;
 }
 
-/// The two primitives a backend provides.
+/// The primitives a backend provides.
 ///
 /// Implementing this trait gives an executor every capability its target
 /// supports. The primitives differ only in what they report, so a backend
-/// needs no knowledge of the individual capabilities.
+/// needs no knowledge of the individual capabilities. Only `fetch` and `run`
+/// are required.
 ///
 /// # Examples
 ///
@@ -68,6 +72,22 @@ pub trait Driver: Context {
         &mut self,
         statement: Compiled<Self>,
     ) -> impl Future<Output = Result<Vec<DynamicRow>, Self::Error>> + Send;
+
+    /// Runs a statement and returns its rows one by one.
+    ///
+    /// The default loads all of them first. A backend that can read them as
+    /// they arrive should do so. The executor stays busy until the stream ends or
+    /// is dropped.
+    fn fetch_stream(
+        &mut self,
+        statement: Compiled<Self>,
+    ) -> impl Stream<Item = Result<DynamicRow, Self::Error>> + Send {
+        try_stream! {
+            for row in self.fetch(statement).await? {
+                yield row;
+            }
+        }
+    }
 
     /// Runs a statement and returns the number of affected rows.
     fn run(

@@ -66,7 +66,6 @@ An application using your library lists the adapter under `[dependencies]` inste
 | `full` | All six adapters |
 | `uniquery` | Uniquery builders and nodes as inputs |
 | `uniquery-types` (default) | `uniquery`, plus its decimal, UUID, JSON and date and time values |
-| `strict` | Fails on Uniquery clauses that the database does not have, instead of sending them. Meant for tests |
 | `derive` | `#[derive(FromRow)]` |
 | `chrono`, `uuid`, `json` | Decoding columns into `chrono`, `uuid` and `serde_json` types |
 
@@ -133,7 +132,7 @@ Schema statements have their own pairs, such as `ExecuteCreateTable` and `TableC
 
 To receive the rows of a `RETURNING` clause, use the `_returning` form, such as `execute_insert_returning`. The plain form discards them.
 
-The `_returning` methods need a database that has the clause (`SupportsReturning`), so they do not compile for MySQL. Other clauses inside a statement are not checked, unless you enable the `strict` feature, for example in your tests. MariaDB uses the MySQL adapters and has `RETURNING` on some statements: run those with `execute_sql_returning`, which is always available.
+The `_returning` methods need a database that has the clause (`SupportsReturning`), so they do not compile for MySQL. Other clauses are checked when a Uniquery query is compiled, so `ON CONFLICT` on MySQL fails before it is sent. Hand-written SQL is not checked. MariaDB uses the MySQL adapters and has `RETURNING` on some statements: run those with `execute_sql_returning`, which is always available.
 
 To get a generated id on MySQL, run `SELECT LAST_INSERT_ID()` on the same connection after the insert, for example inside a transaction.
 
@@ -208,7 +207,7 @@ The SQLx and Diesel adapters hold a database lock while they apply or roll back 
 
 Parameters and results use the `Value` enum, and `params!` builds a parameter list. Rows convert through `FromRow` into tuples of up to eight columns, `DynamicRow` or your own types. With the `derive` feature, `#[derive(FromRow)]` matches struct fields to columns by name, and supports `rename`, `default`, `skip`, `flatten` and `try_from`.
 
-`execute_one` and `execute_optional` return a single row instead of a `Vec`. `exactly_one` and `at_most_one` do the same for the rows of a `RETURNING` clause.
+`execute_one` and `execute_optional` return a single row instead of a `Vec`. `execute_stream` returns the rows one by one, for results that are too large to hold in memory. Its executor stays busy until the stream ends or is dropped. `exactly_one` and `at_most_one` do the same for the rows of a `RETURNING` clause.
 
 Adapter errors (`SqlxError`, `DieselError`) implement `DatabaseError`, which offers `kind()` and `constraint()` for handling failures without depending on a driver.
 

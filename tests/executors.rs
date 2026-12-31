@@ -4,8 +4,9 @@
 #[path = "common/env.rs"]
 mod env;
 
-use std::{fmt::Debug, time::Duration};
+use std::{fmt::Debug, pin::pin, time::Duration};
 
+use futures_util::TryStreamExt;
 use unidatabase::*;
 
 // -------------------- Bounds --------------------
@@ -129,6 +130,59 @@ async fn transactions<P: Database>(pool: &P, name: &str) {
     assert_eq!(none, None);
     let many: Result<(String,), _> = (&*pool).execute_search_one(query.as_str()).await;
     assert_eq!(many.unwrap_err().kind(), ErrorKind::Decode);
+
+    run(pool, format!("DROP TABLE {table}")).await;
+}
+
+// -------------------- Streams --------------------
+
+async fn streams<P: Database>(pool: &P, name: &str) {
+    // ----- Setup
+    let table = format!("{name}_streams");
+    run(pool, format!("DROP TABLE IF EXISTS {table}")).await;
+    run(pool, format!("CREATE TABLE {table} (label VARCHAR(32))")).await;
+    let all: Vec<_> = (0..500).map(|index| format!("row {index:03}")).collect();
+    for part in all.chunks(100) {
+        let values = part.iter().map(|label| format!("('{label}')"));
+        let values = values.collect::<Vec<_>>().join(", ");
+        run(pool, format!("INSERT INTO {table} VALUES {values}")).await;
+    }
+    let query = format!("SELECT label FROM {table} ORDER BY label");
+
+    // ----- Every Row in Order
+    let rows: Vec<(String,)> = (&*pool)
+        .execute_search_stream(query.as_str())
+        .try_collect()
+        .await
+        .unwrap();
+    assert!(rows.iter().map(|(label,)| label).eq(&all));
+
+    // ----- Inside a Transaction
+    let sql = query.as_str();
+    let first: Result<Option<(String,)>, P::Error> = (&*pool)
+        .transaction(async |tx| {
+            let mut rows = pin!(tx.execute_search_stream::<(String,)>(sql));
+            rows.try_next().await
+        })
+        .await;
+    assert_eq!(first.unwrap().unwrap().0, "row 000");
+
+    // ----- Dropped Early
+    // The connection works again afterwards, and the pool gets it back.
+    for _ in 0..12 {
+        let mut db = pool;
+        let mut rows = pin!(db.execute_search_stream::<(String,)>(sql));
+        assert_eq!(rows.try_next().await.unwrap().unwrap().0, "row 000");
+    }
+    assert_eq!(labels(pool, &table).await.len(), 500);
+
+    // ----- Errors End the Stream
+    for invalid in ["SELECT nothing FROM nowhere", "SELECT NULL"] {
+        let mut db = pool;
+        let mut rows = pin!(db.execute_search_stream::<(String,)>(invalid));
+        assert!(rows.try_next().await.is_err(), "{invalid}");
+        assert!(matches!(rows.try_next().await, Ok(None)), "{invalid}");
+    }
 
     run(pool, format!("DROP TABLE {table}")).await;
 }
@@ -292,6 +346,12 @@ macro_rules! tests {
             async fn transactions() {
                 let Some(pool) = $connect(concat!(stringify!($name), "_tx")).await else { return };
                 super::transactions(&pool, stringify!($name)).await;
+            }
+
+            #[tokio::test]
+            async fn streams() {
+                let Some(pool) = $connect(concat!(stringify!($name), "_streams")).await else { return };
+                super::streams(&pool, stringify!($name)).await;
             }
 
             #[tokio::test]

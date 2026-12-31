@@ -4,6 +4,9 @@
 
 use std::future::Future;
 
+use async_stream::stream;
+use futures_core::Stream;
+
 use crate::interface::{
     Adapter, Compiled, Context, Driver, DynamicRow, ExecuteMigration, Migration, MigrationHistory,
     Poolable, TransactionCallback, TransactionOptions, Transactionable,
@@ -21,6 +24,22 @@ impl<P: Poolable> Context for &P {
 impl<P: Poolable<Connection: Driver>> Driver for &P {
     async fn fetch(&mut self, statement: Compiled<Self>) -> Result<Vec<DynamicRow>, Self::Error> {
         self.acquire().await?.fetch(statement).await
+    }
+
+    fn fetch_stream(
+        &mut self,
+        statement: Compiled<Self>,
+    ) -> impl Stream<Item = Result<DynamicRow, Self::Error>> + Send {
+        stream! {
+            match self.acquire().await {
+                Ok(mut connection) => {
+                    for await row in connection.fetch_stream(statement) {
+                        yield row;
+                    }
+                }
+                Err(error) => yield Err(error),
+            }
+        }
     }
 
     async fn run(&mut self, statement: Compiled<Self>) -> Result<u64, Self::Error> {

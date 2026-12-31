@@ -24,6 +24,8 @@
 //! MySQL commits implicitly on schema changes, so neither a transaction nor a
 //! failed migration can undo them.
 
+use async_stream::try_stream;
+use futures_core::Stream;
 use std::str::FromStr;
 
 use bigdecimal::BigDecimal;
@@ -73,6 +75,18 @@ async fn fetch(
     let rows: Vec<RawRow> = bind(statement)?.load(connection).await?;
 
     rows.into_iter().map(RawRow::finish).collect()
+}
+
+/// Like [`fetch`], but reads the rows as they arrive.
+fn rows(
+    connection: &mut MySqlConnection,
+    statement: Statement,
+) -> impl Stream<Item = Result<DynamicRow, DieselError>> + Send {
+    try_stream! {
+        for await row in bind(statement)?.load_stream::<RawRow>(connection).await? {
+            yield row?.finish()?;
+        }
+    }
 }
 
 async fn run(connection: &mut MySqlConnection, statement: Statement) -> Result<u64, DieselError> {
