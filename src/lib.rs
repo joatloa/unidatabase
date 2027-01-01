@@ -97,6 +97,29 @@ pub use interface::*;
 #[cfg(feature = "derive")]
 pub use unidatabase_derive::FromRow;
 
-#[cfg(all(doctest, feature = "sqlx-sqlite"))]
-#[doc = include_str!("../README.md")]
-struct ReadmeDoctests;
+/// Compiles the examples of the README and the documentation as part of `cargo test`.
+#[cfg(all(doctest, feature = "derive", feature = "sqlx-sqlite"))]
+#[allow(rustdoc::invalid_codeblock_attributes)] // Docweave shows `title="..."`.
+mod doctests {
+    macro_rules! pages {
+        ($($name:ident $path:literal)+) => {$(
+            #[doc = include_str!($path)]
+            struct $name;
+        )+};
+    }
+
+    pages! {
+        Readme "../README.md"
+        HowItWorks "../docs/getting-started/how-it-works.md"
+        Installation "../docs/getting-started/installation.md"
+        QuickStart "../docs/getting-started/quick-start.md"
+        Errors "../docs/guides/errors.md"
+        Migrations "../docs/guides/migrations.md"
+        PortableCode "../docs/guides/portable-code.md"
+        ReadingRows "../docs/guides/reading-rows.md"
+        RunningQueries "../docs/guides/running-queries.md"
+        Transactions "../docs/guides/transactions.md"
+        Index "../docs/index.md"
+        Values "../docs/reference/values.md"
+    }
+}

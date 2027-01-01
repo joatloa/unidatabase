@@ -1,0 +1,10 @@
+name: Unidatabase
+description: Write a Rust library once, and let it run on the database and driver that its users choose.
+url: https://joatloa.github.io/unidatabase
+repository: https://github.com/joatloa/unidatabase
+edit: https://github.com/joatloa/unidatabase/edit/main
+links:
+  - { label: API reference, href: https://docs.rs/unidatabase }
+  - { label: Changelog, href: https://github.com/joatloa/unidatabase/blob/main/CHANGELOG.md }
+plugins:
+  - ./extensions/diagram/index.js

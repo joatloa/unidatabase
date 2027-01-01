@@ -10,6 +10,13 @@ repository = "https://github.com/joatloa/unidatabase"
 documentation = "https://docs.rs/unidatabase"
 keywords = ["database", "sql", "async", "sqlx", "diesel"]
 categories = ["database", "database-implementations", "asynchronous"]
+exclude = [
+    "/docs",
+    "/docweave.yaml",
+    "/extensions",
+    "/package.json",
+    "/package-lock.json",
+]
 
 [package.metadata.docs.rs]
 all-features = true

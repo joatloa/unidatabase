@@ -1,0 +1,8 @@
+order: [getting-started, guides, reference, contributing]
+defaults:
+  hero:
+    title: One library, any database
+    description: Write your database code once. Your users pick SQLite, PostgreSQL or MySQL, with SQLx or Diesel.
+    actions:
+      - { label: Get started, href: getting-started/quick-start.md }
+      - { label: How it works, href: getting-started/how-it-works.md }
