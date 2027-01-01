@@ -2768,7 +2768,7 @@ dependencies = [
 [[package]]
 name = "uniquery"
 version = "0.3.0"
-source = "git+https://github.com/joatloa/uniquery#78646208bfb4bb3daf658bcb242738f2074a6a73"
+source = "git+https://github.com/joatloa/uniquery#42f320947b7805460ee56340b447f768302d92e1"
 dependencies = [
  "chrono",
  "redundancy",
