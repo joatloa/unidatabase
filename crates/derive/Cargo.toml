@@ -1,11 +1,11 @@
 [package]
 name = "unidatabase-derive"
 version = "0.2.0"
-edition = "2024"
-rust-version = "1.100"
-license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 description = "Derive macro for Unidatabase's FromRow"
-repository = "https://github.com/joatloa/unidatabase"
+repository.workspace = true
 
 [lib]
 proc-macro = true

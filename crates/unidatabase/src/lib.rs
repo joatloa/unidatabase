@@ -109,17 +109,17 @@ mod doctests {
     }
 
     pages! {
-        Readme "../README.md"
-        HowItWorks "../docs/getting-started/how-it-works.md"
-        Installation "../docs/getting-started/installation.md"
-        QuickStart "../docs/getting-started/quick-start.md"
-        Errors "../docs/guides/errors.md"
-        Migrations "../docs/guides/migrations.md"
-        PortableCode "../docs/guides/portable-code.md"
-        ReadingRows "../docs/guides/reading-rows.md"
-        RunningQueries "../docs/guides/running-queries.md"
-        Transactions "../docs/guides/transactions.md"
-        Index "../docs/index.md"
-        Values "../docs/reference/values.md"
+        Readme "../../../README.md"
+        HowItWorks "../../../docs/getting-started/how-it-works.md"
+        Installation "../../../docs/getting-started/installation.md"
+        QuickStart "../../../docs/getting-started/quick-start.md"
+        Errors "../../../docs/guides/errors.md"
+        Migrations "../../../docs/guides/migrations.md"
+        PortableCode "../../../docs/guides/portable-code.md"
+        ReadingRows "../../../docs/guides/reading-rows.md"
+        RunningQueries "../../../docs/guides/running-queries.md"
+        Transactions "../../../docs/guides/transactions.md"
+        Index "../../../docs/index.md"
+        Values "../../../docs/reference/values.md"
     }
 }

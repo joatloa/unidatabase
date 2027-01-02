@@ -78,4 +78,4 @@ jobs:
             --thresholds-reset \
             --err \
             --github-actions "${{ secrets.GITHUB_TOKEN }}" \
-            "cargo bench --all-features --bench ${{ matrix.target }}"
+            "cargo bench -p unidatabase --all-features --bench ${{ matrix.target }}"

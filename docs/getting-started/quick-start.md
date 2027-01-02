@@ -77,4 +77,4 @@ This program uses SQLite in memory, so there is nothing to set up.
 
 Next, see [how it works](./how-it-works.md), or go straight to [running queries](../guides/running-queries.md).
 
-A longer program, with a small user repository, is in [`examples/users.rs`](https://github.com/joatloa/unidatabase/blob/main/examples/users.rs).
+A longer program, with a small user repository, is in [`examples/users.rs`](https://github.com/joatloa/unidatabase/blob/main/crates/unidatabase/examples/users.rs).

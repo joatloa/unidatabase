@@ -73,7 +73,7 @@ jobs:
           key: ${{ matrix.driver }}-${{ matrix.database }}
       - run: docker compose up --detach --wait ${{ matrix.database }}
         if: matrix.database != 'sqlite'
-      - run: cargo test --features ${{ matrix.driver }}-${{ matrix.database }}
+      - run: cargo test -p unidatabase --features ${{ matrix.driver }}-${{ matrix.database }}
         env:
           SQLX_POSTGRES_URL: postgres://postgres:1234@127.0.0.1:15432/unidatabase_test
           DIESEL_POSTGRES_URL: postgres://postgres:1234@127.0.0.1:15432/unidatabase_test
@@ -120,7 +120,7 @@ jobs:
         with:
           tool: cargo-semver-checks
       # Compares the public API with the latest release on crates.io.
-      - run: cargo semver-checks --all-features
+      - run: cargo semver-checks -p unidatabase --all-features
 
   dependencies:
     name: Advisories and licenses
